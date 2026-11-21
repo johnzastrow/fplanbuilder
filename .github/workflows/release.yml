@@ -23,7 +23,7 @@ jobs:
           - os: windows-latest
             name: windows-x86_64
             exe: fplanbuilder.exe
-          - os: macos-14
+          - os: macos-latest
             name: macos-arm64
             exe: fplanbuilder
     runs-on: ${{ matrix.os }}
