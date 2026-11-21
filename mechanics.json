@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "drawing unit",
+      "group": "units",
+      "value": "mm",
+      "source": "examples/apartment.dxf coordinates"
+    },
+    {
+      "name": "exterior wall thickness",
+      "group": "walls",
+      "value": 200,
+      "unit": "mm",
+      "source": "examples/apartment.dxf A-WALL outer vs inner polyline"
+    },
+    {
+      "name": "interior wall thickness",
+      "group": "walls",
+      "value": 100,
+      "unit": "mm",
+      "source": "examples/apartment.dxf A-WALL x 7000..7100"
+    },
+    {
+      "name": "door width",
+      "group": "doors",
+      "value": 900,
+      "unit": "mm",
+      "source": "examples/apartment.dxf A-DOOR ARC radius 900"
+    },
+    {
+      "name": "small door width",
+      "group": "doors",
+      "value": 800,
+      "unit": "mm",
+      "source": "examples/apartment.dxf A-DOOR ARC radius 800"
+    },
+    {
+      "name": "door swing sweep",
+      "group": "doors",
+      "value": 90,
+      "unit": "deg",
+      "source": "examples/apartment.dxf A-DOOR ARC 0..90"
+    },
+    {
+      "name": "window width",
+      "group": "windows",
+      "value": 2000,
+      "unit": "mm",
+      "source": "examples/apartment.dxf A-GLAZ LWPOLYLINE 1500..3500"
+    },
+    {
+      "name": "small window width",
+      "group": "windows",
+      "value": 1400,
+      "unit": "mm",
+      "source": "examples/apartment.dxf A-GLAZ LWPOLYLINE 5800..7200"
+    },
+    {
+      "name": "room area decimals",
+      "group": "rooms",
+      "value": 1,
+      "source": "docs/images/ui-apartment.png room labels"
+    },
+    {
+      "name": "canvas colour",
+      "group": "theme",
+      "value": "#22282f",
+      "source": "crates/ui-egui/src/theme.rs canvas"
+    },
+    {
+      "name": "panel colour",
+      "group": "theme",
+      "value": "#3c4452",
+      "source": "crates/ui-egui/src/theme.rs panel"
+    },
+    {
+      "name": "selection colour",
+      "group": "theme",
+      "value": "#4a8fff",
+      "source": "crates/ui-egui/src/theme.rs selection"
+    },
+    {
+      "name": "door colour",
+      "group": "theme",
+      "value": "#2fd062",
+      "source": "crates/ui-egui/src/theme.rs snap (green, ACI 3 layer A-DOOR)"
+    },
+    {
+      "name": "window colour",
+      "group": "theme",
+      "value": "#4f7dff",
+      "estimated": true
+    },
+    {
+      "name": "room label colour",
+      "group": "theme",
+      "value": "#f2e33a",
+      "estimated": true
+    },
+    {
+      "name": "grid snap step",
+      "group": "controls",
+      "value": 50,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "opening snap distance",
+      "group": "controls",
+      "value": 250,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "export scale",
+      "group": "export",
+      "value": "1:50",
+      "estimated": true
+    },
+    {
+      "name": "assistant time limit",
+      "group": "assistant",
+      "value": 240,
+      "unit": "s",
+      "estimated": true
+    },
+    {
+      "name": "assistant backend order",
+      "group": "assistant",
+      "value": "Claude Code, then API key",
+      "estimated": true
+    },
+    {
+      "name": "assistant max objects",
+      "group": "assistant",
+      "value": 5000,
+      "estimated": true
+    },
+    {
+      "name": "wheel zoom points per e-fold",
+      "group": "view",
+      "value": 300,
+      "unit": "pt",
+      "source": "function 0x101486cc0 (canvas::show) at 0x10148766c"
+    },
+    {
+      "name": "zoom factor",
+      "group": "view",
+      "value": 60,
+      "source": "function 0x101486cc0 at 0x101487660; Settings::serialize 0x100db6f38"
+    },
+    {
+      "name": "zoom exponent clamp",
+      "group": "view",
+      "value": 40,
+      "source": "function 0x101486cc0 at 0x101487690"
+    },
+    {
+      "name": "grid minimum spacing",
+      "group": "view",
+      "value": 8,
+      "unit": "px",
+      "source": "function 0x101494bc0 (canvas::grid::draw_grid)"
+    },
+    {
+      "name": "grid coarsening step",
+      "group": "view",
+      "value": 5,
+      "source": "function 0x101494bc0"
+    },
+    {
+      "name": "grid major every",
+      "group": "view",
+      "value": 5,
+      "source": "function 0x101494bc0"
+    },
+    {
+      "name": "pick tolerance",
+      "group": "controls",
+      "value": 4.5,
+      "unit": "px",
+      "source": "Settings pickbox 3 x 1.5; Settings::serialize 0x100db7238"
+    },
+    {
+      "name": "snap aperture",
+      "group": "controls",
+      "value": 10,
+      "unit": "px",
+      "source": "Settings aperture; cmd::edit::run_select 0x100a729d4"
+    },
+    {
+      "name": "grip square",
+      "group": "controls",
+      "value": 10,
+      "unit": "px",
+      "source": "Settings gripsize 5 x 2; Settings::serialize 0x100db7338"
+    },
+    {
+      "name": "inch",
+      "group": "units",
+      "value": 25.4,
+      "unit": "mm",
+      "source": "definition of the inch"
+    },
+    {
+      "name": "square foot",
+      "group": "units",
+      "value": 92903.04,
+      "unit": "mm2",
+      "source": "definition of the foot"
+    },
+    {
+      "name": "feet-and-inches precision",
+      "group": "units",
+      "value": "1/8 inch",
+      "estimated": true
+    },
+    {
+      "name": "report scales",
+      "group": "report",
+      "value": "1:10,20,25,50,75,100,125,150,200,250,500,1000,2000,5000",
+      "estimated": true
+    },
+    {
+      "name": "report line width per pixel",
+      "group": "report",
+      "value": 0.55,
+      "unit": "pt",
+      "estimated": true
+    }
+  ]
+}

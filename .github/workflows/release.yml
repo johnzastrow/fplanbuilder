@@ -1,0 +1,79 @@
+# Builds Floor Plan Builder for Linux, Windows and macOS, and publishes a GitHub release
+# when a version tag (v1.2.3) is pushed. Can also be run by hand from the Actions tab
+# (then it only builds and keeps the files as workflow artifacts).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: linux-x86_64
+            exe: fplanbuilder
+          - os: windows-latest
+            name: windows-x86_64
+            exe: fplanbuilder.exe
+          - os: macos-14
+            name: macos-arm64
+            exe: fplanbuilder
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux libraries for the window and file dialogs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
+      - name: Test
+        run: cargo test --release --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist/fplanbuilder-${{ matrix.name }}
+          cp target/release/${{ matrix.exe }} README.md dist/fplanbuilder-${{ matrix.name }}/
+          tar -C dist -czf fplanbuilder-${{ matrix.name }}.tar.gz fplanbuilder-${{ matrix.name }}
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/fplanbuilder-${{ matrix.name }} | Out-Null
+          Copy-Item target/release/${{ matrix.exe }}, README.md dist/fplanbuilder-${{ matrix.name }}/
+          Compress-Archive -Path dist/fplanbuilder-${{ matrix.name }} -DestinationPath fplanbuilder-${{ matrix.name }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fplanbuilder-${{ matrix.name }}
+          path: fplanbuilder-${{ matrix.name }}.*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

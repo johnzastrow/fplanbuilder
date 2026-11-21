@@ -1,0 +1,23 @@
+[package]
+name = "fplanbuilder"
+version = "0.1.0"
+edition = "2021"
+description = "Simple floor plan editor: walls, rooms, doors and windows from an editable gallery"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+eframe = "0.31"
+egui = { version = "0.31", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.15"
+dirs = "6"
+ureq = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+winit = "0.30"
+
+[profile.release]
+opt-level = 3
