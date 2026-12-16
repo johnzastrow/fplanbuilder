@@ -640,7 +640,7 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
     let total = d.pages.len();
     for (i, p) in d.pages.iter_mut().enumerate() {
         p.text(w - MARGIN, h - MARGIN + 18.0, 8.0, false, DIM_TEXT, Align::Right, &format!("Page {} of {}", i + 1, total));
-        p.text(MARGIN, h - MARGIN + 18.0, 8.0, false, DIM_TEXT, Align::Left, "Made with Floor Plan Builder");
+        p.text(MARGIN, h - MARGIN + 18.0, 8.0, false, DIM_TEXT, Align::Left, &format!("Made with Floor Plan Builder {}", crate::VERSION));
     }
     pdf::finish(&d.pages, &title)
 }

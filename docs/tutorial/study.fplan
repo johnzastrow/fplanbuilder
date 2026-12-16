@@ -1,0 +1,181 @@
+{
+  "format": "fplanbuilder-plan",
+  "version": 1,
+  "units": "FtIn",
+  "objects": [
+    {
+      "type": "Room",
+      "pos": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "size": {
+        "x": 3771.9,
+        "y": 3162.3
+      },
+      "wall": 114.3,
+      "name": "Study",
+      "show_area": true,
+      "height": 2438.3999999999996,
+      "ceilings": [
+        {
+          "wall": 0,
+          "left": 2438.3999999999996,
+          "right": 1524.0,
+          "breaks": [
+            {
+              "at": 2743.2,
+              "height": 2438.3999999999996
+            }
+          ]
+        },
+        {
+          "wall": 1,
+          "left": 1524.0,
+          "right": 1524.0
+        },
+        {
+          "wall": 2,
+          "left": 1524.0,
+          "right": 2438.3999999999996,
+          "breaks": [
+            {
+              "at": 914.4,
+              "height": 2438.3999999999996
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "Wall",
+      "a": {
+        "x": 2794.0,
+        "y": 0.0
+      },
+      "b": {
+        "x": 2794.0,
+        "y": 914.4
+      },
+      "thickness": 114.3
+    },
+    {
+      "type": "Door",
+      "pos": {
+        "x": 1016.0,
+        "y": 3162.3
+      },
+      "width": 812.8,
+      "wall": 114.3,
+      "angle": 180.0,
+      "style": "Single",
+      "hinge_right": false,
+      "swing_out": false,
+      "sweep": 90.0,
+      "height": 2032.0
+    },
+    {
+      "type": "Window",
+      "pos": {
+        "x": 1524.0,
+        "y": 0.0
+      },
+      "width": 1219.1999999999998,
+      "wall": 114.3,
+      "angle": 0.0,
+      "panes": 2,
+      "double_glazed": true,
+      "sill": 914.4,
+      "height": 1219.1999999999998
+    },
+    {
+      "type": "Fixture",
+      "pos": {
+        "x": 1524.0,
+        "y": 431.8
+      },
+      "size": {
+        "x": 1524.0,
+        "y": 711.2
+      },
+      "angle": 0.0,
+      "shape": "Rect",
+      "name": "Desk",
+      "height": 762.0,
+      "raise": 0.0
+    },
+    {
+      "type": "Fixture",
+      "pos": {
+        "x": 1524.0,
+        "y": 1117.6
+      },
+      "size": {
+        "x": 457.2,
+        "y": 457.2
+      },
+      "angle": 0.0,
+      "shape": "Rounded",
+      "name": "Chair",
+      "height": 863.5999999999999,
+      "raise": 0.0
+    },
+    {
+      "type": "Fixture",
+      "pos": {
+        "x": 3225.8,
+        "y": 2032.0
+      },
+      "size": {
+        "x": 914.4,
+        "y": 1905.0
+      },
+      "angle": 0.0,
+      "shape": "Rect",
+      "name": "Daybed",
+      "height": 508.0,
+      "raise": 0.0
+    },
+    {
+      "type": "Fixture",
+      "pos": {
+        "x": 3251.2,
+        "y": 254.0
+      },
+      "size": {
+        "x": 762.0,
+        "y": 355.6
+      },
+      "angle": 0.0,
+      "shape": "Rect",
+      "name": "Closet shelves",
+      "height": 1219.1999999999998,
+      "raise": 0.0
+    },
+    {
+      "type": "Fixture",
+      "pos": {
+        "x": 228.6,
+        "y": 1524.0
+      },
+      "size": {
+        "x": 304.8,
+        "y": 914.4
+      },
+      "angle": 0.0,
+      "shape": "Rect",
+      "name": "Bookcase",
+      "height": 1828.8,
+      "raise": 0.0
+    },
+    {
+      "type": "Label",
+      "pos": {
+        "x": 1651.0,
+        "y": 2184.4
+      },
+      "text": "Reading corner",
+      "size": 127.0
+    }
+  ]
+}

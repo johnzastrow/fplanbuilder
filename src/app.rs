@@ -1321,6 +1321,8 @@ impl App {
             ui.toggle_value(&mut self.show.dimensions, "Dimensions");
             self.units_combo(ui, "units_status");
             ui.separator();
+            ui.label(egui::RichText::new(format!("Version {}", crate::VERSION)).color(tok::TEXT));
+            ui.separator();
             ui.label(egui::RichText::new(&self.status).color(tok::TEXT_DIM));
         });
     }
@@ -1513,12 +1515,15 @@ impl App {
         }
         if self.show_help {
             egui::Window::new("How to use").open(&mut self.show_help).default_width(360.0).show(ctx, |ui| {
+                ui.label(egui::RichText::new(format!("Floor Plan Builder version {}", crate::VERSION)).strong());
+                ui.separator();
                 for (k, v) in [
                     ("Gallery item", "Click it, then click on the plan to drop it in"),
                     ("Doors, windows", "Snap into the nearest wall and take its thickness"),
                     ("Draw walls (W)", "Click corner to corner; double-click or Esc ends"),
                     ("Select (V)", "Click to select, drag to move"),
                     ("Blue squares", "Drag to resize"),
+                    ("Walls and ceiling", "Select a room, then use the button under Properties"),
                     ("R / F / H", "Turn / flip opening side / swap door hinge"),
                     ("Arrow keys", "Nudge the selection by one grid step"),
                     ("Delete", "Remove the selection"),
@@ -2070,7 +2075,8 @@ impl eframe::App for App {
             self.pending = Some(Pending::Quit);
         }
         let title = format!(
-            "Floor Plan Builder - {}{}",
+            "Floor Plan Builder {} - {}{}",
+            crate::VERSION,
             self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled".into()),
             if self.dirty { " *" } else { "" }
         );

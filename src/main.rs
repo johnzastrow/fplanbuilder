@@ -15,6 +15,9 @@ mod sheet;
 mod units;
 mod walls;
 
+/// The version people see; it comes from Cargo.toml.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 use std::path::PathBuf;
 
 /// A windowed program has no console of its own. When started from a terminal, borrow that one
@@ -44,7 +47,10 @@ fn main() -> eframe::Result<()> {
     let mut units: Option<units::Units> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        if a == "--screenshot" {
+        if a == "--version" || a == "-V" {
+            println!("Floor Plan Builder {VERSION}");
+            return Ok(());
+        } else if a == "--screenshot" {
             shot = args.next().map(PathBuf::from);
         } else if a == "--ask" {
             ask = args.next();

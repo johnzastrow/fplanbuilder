@@ -55,6 +55,8 @@ impl Units {
 
     /// A floor area.
     pub fn area(self, mm2: f32) -> String {
+        // An empty sum is -0.0, which would print as "-0".
+        let mm2 = mm2 + 0.0;
         if self.is_imperial() {
             format!("{:.0} ft²", mm2 as f64 / MM2_PER_FT2)
         } else {

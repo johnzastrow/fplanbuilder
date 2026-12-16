@@ -1,6 +1,6 @@
 [package]
 name = "fplanbuilder"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "Simple floor plan editor: walls, rooms, doors and windows from an editable gallery"
 license = "MIT OR Apache-2.0"

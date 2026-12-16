@@ -41,6 +41,17 @@ Shaping the bedroom's sloped ceiling, one wall at a time:
 
 To make the same report yourself: `fplanbuilder --report example-report.pdf`
 
+## Tutorial
+Build a study from scratch, using each feature once, with screenshots (version 0.4.0):
+[PDF](docs/tutorial/tutorial.pdf), [Markdown](docs/tutorial/tutorial.md), or
+[HTML](docs/tutorial/tutorial.html) (download it and open it in a browser). The finished plan is
+[study.fplan](docs/tutorial/study.fplan).
+
+Your version is shown in the title bar, the status bar and the Help window, or run `fplanbuilder --version`.
+
+To rebuild the HTML and PDF after editing the Markdown: `python tools/make_tutorial.py` (needs pandoc
+and Microsoft Edge).
+
 ## Download
 **Windows:** get `fplanbuilder-windows-x86_64-setup.exe` from the Releases page and run it. It installs
 for your user only (no administrator needed) and adds Floor Plan Builder to the Start menu and desktop. Remove it
