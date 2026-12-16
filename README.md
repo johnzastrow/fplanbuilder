@@ -10,13 +10,40 @@ from an editable gallery of objects with size settings.
 - Units: millimetres, centimetres, metres, feet and inches, or inches. Type sizes in any unit (900mm, 8' 6").
 - Plan assistant: describe a plan in words and an AI draws it (Claude Code on this computer, or an Anthropic
   API key in `ANTHROPIC_API_KEY`).
-- PDF report: summary, whole plan, a zoomed page per room, and lists of every object with its properties.
-  Choose paper, colour or black and white, and what the pictures show.
+- PDF report: summary, whole plan, a dimensioned sheet per room (furniture sizes, door and window
+  positions, open floor), side views of each wall, and lists of every object. All measurements are
+  taken inside the walls. Choose paper, colour or black and white, and what the pictures show.
+- Heights (ceiling, doors, windows, furniture) can be set in the Properties panel; typical ones are
+  used, and starred in the report, until you do.
+- Sloped ceilings: select a room and choose "Walls and ceiling..." to see each wall face on. Drag the
+  corners and breakpoints of the ceiling line, or type their distances and heights. Mirror a breakpoint,
+  or a wall's whole ceiling line, to any of the other walls.
 - SVG export at 1:50; undo and redo; plans saved as `.fplan` (JSON).
+
+## The model home
+The app opens with a furnished example: a living and dining room, a bath, and a bedroom whose ceiling
+slopes down to a low wall. Every height is filled in, so you can try each feature before drawing your own.
+
+![The editor with the model home](docs/images/editor.png)
+
+Shaping the bedroom's sloped ceiling, one wall at a time:
+
+![The Walls and ceiling window](docs/images/walls-and-ceiling.png)
+
+## Example report
+[Open the full 12-page example report (PDF)](docs/example-report.pdf), made from the model home.
+
+| Summary and whole plan | A room, dimensioned |
+|---|---|
+| ![Report summary page](docs/images/report-overview.png) | ![Living and dining room page](docs/images/report-room.png) |
+| **A bathroom up close** | **Walls seen face on, with the slope** |
+| ![Bath page](docs/images/report-bath.png) | ![Bedroom wall views](docs/images/report-walls.png) |
+
+To make the same report yourself: `fplanbuilder --report example-report.pdf`
 
 ## Download
 **Windows:** get `fplanbuilder-windows-x86_64-setup.exe` from the Releases page and run it. It installs
-for your user only (no administrator needed) and adds Floor Plan Builder to the Start menu. Remove it
+for your user only (no administrator needed) and adds Floor Plan Builder to the Start menu and desktop. Remove it
 from Settings > Apps. To run without installing, use the `.zip` instead.
 
 **Linux and macOS:** get the file for your system from the Releases page, unpack it and run

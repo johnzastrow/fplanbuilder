@@ -2,8 +2,10 @@
 //! listing every property of every object.
 
 use crate::draw::{self, Palette, Show};
+use crate::elevation;
 use crate::model::{seg_dist, DoorStyle, Obj, Plan, Room, Shape};
 use crate::pdf::{self, Align, Page, PageSink};
+use crate::sheet;
 use crate::units::Units;
 use egui::{pos2, vec2, Color32, Pos2, Rect};
 use serde::{Deserialize, Serialize};
@@ -47,6 +49,8 @@ pub struct ReportOptions {
     pub summary: bool,
     pub overall_view: bool,
     pub room_views: bool,
+    #[serde(default)]
+    pub wall_views: bool,
     /// Rooms left out of the room views (by their position among the plan's rooms).
     pub skip_rooms: Vec<usize>,
     pub schedules: bool,
@@ -63,6 +67,7 @@ impl Default for ReportOptions {
             summary: true,
             overall_view: true,
             room_views: true,
+            wall_views: true,
             skip_rooms: Vec::new(),
             schedules: true,
             black_and_white: false,
@@ -75,12 +80,8 @@ const TEXT: Color32 = Color32::from_rgb(0x20, 0x24, 0x2a);
 const DIM_TEXT: Color32 = Color32::from_rgb(0x5a, 0x60, 0x68);
 const RULE: Color32 = Color32::from_rgb(0xc8, 0xcc, 0xd2);
 const HEAD_BG: Color32 = Color32::from_rgb(0xe9, 0xed, 0xf2);
-const ROOM_TINT: Color32 = Color32::from_rgb(0xff, 0xf7, 0xd6);
 /// One drawing "pixel" in points: line widths in the plan scale from screen pixels by this.
 const PT_PER_PX: f32 = 0.55;
-/// Millimetres on paper per point.
-const MM_PER_PT: f32 = 25.4 / 72.0;
-const SCALES: [f32; 14] = [10.0, 20.0, 25.0, 50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0];
 
 struct Doc {
     pages: Vec<Page>,
@@ -137,9 +138,35 @@ impl Doc {
             let x = MARGIN + c as f32 * col;
             let y = top + 12.0 + r as f32 * line;
             self.page().text(x, y, 9.5, false, DIM_TEXT, Align::Left, k);
-            self.page().text(x + 120.0, y, 9.5, true, TEXT, Align::Left, v);
+            let fit = fit_text(v, col - 126.0, 9.5);
+            self.page().text(x + 120.0, y, 9.5, true, TEXT, Align::Left, &fit);
         }
         self.y = top + per_col as f32 * line + 8.0;
+    }
+
+    /// A label and its value, the value wrapping onto further lines rather than being cut off.
+    fn labelled(&mut self, key: &str, value: &str) {
+        let room = self.w - 2.0 * MARGIN - 120.0;
+        let mut lines = vec![String::new()];
+        for word in value.split_whitespace() {
+            let line = lines.last_mut().expect("a line exists");
+            let longer = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if line.is_empty() || pdf::text_width(&longer, 9.5, true) <= room {
+                *line = longer;
+            } else {
+                lines.push(word.to_string());
+            }
+        }
+        for (i, line) in lines.iter().enumerate() {
+            self.ensure(14.0);
+            let y = self.y + 10.0;
+            if i == 0 {
+                self.page().text(MARGIN, y, 9.5, false, DIM_TEXT, Align::Left, key);
+            }
+            let fit = fit_text(line, room, 9.5);
+            self.page().text(MARGIN + 120.0, y, 9.5, true, TEXT, Align::Left, &fit);
+            self.y += 14.0;
+        }
     }
 
     /// A table with a header row, repeated on each new page.
@@ -201,40 +228,61 @@ fn fit_text(s: &str, width: f32, size: f32) -> String {
     out + "…"
 }
 
-/// A plan view fitted to `area` at the largest standard scale that fits. Returns the scale label.
-#[allow(clippy::too_many_arguments)]
-fn plan_view(page: &mut Page, area: Rect, world: Rect, plan: &Plan, show: &Show, mono: bool, focus: Option<&Room>, overall_dims: bool) -> String {
-    let fit = (area.width() / world.width()).min(area.height() / world.height());
-    // Paper millimetres per world millimetre at the fitted size, then round to a standard scale.
-    let n_fit = 1.0 / (fit * MM_PER_PT);
-    let n = SCALES.iter().copied().find(|s| *s >= n_fit).unwrap_or(n_fit.ceil());
-    let scale = 1.0 / (n * MM_PER_PT);
-    let origin = area.center() - world.center().to_vec2() * scale;
+/// A view of the whole plan, as large as `area` allows.
+/// A one-room plan is dimensioned inside its walls; a larger one by its overall extent.
+fn plan_view(page: &mut Page, area: Rect, plan: &Plan, show: &Show, mono: bool) {
+    let world = plan.bounds().unwrap_or(Rect::from_min_size(Pos2::ZERO, vec2(10_000.0, 8000.0)));
+    // Space for the dimension lines below and to the right of the drawing.
+    let (near, far) = (8.0, if show.dimensions { 36.0 } else { 8.0 });
+    let space = area.size() - egui::Vec2::splat(near + far);
+    let scale = (space.x / world.width()).min(space.y / world.height()).max(1e-6);
+    let origin = area.center() - vec2(far - near, far - near) * 0.5 - world.center().to_vec2() * scale;
     page.clip(area);
     let pal = Palette::paper();
+    let rooms = rooms_of(plan);
     {
+        let drawing = Show { furniture_names: false, ..*show };
         let mut sink = PageSink { page: &mut *page, origin, scale, pt_per_px: PT_PER_PX, mono };
-        if let Some(r) = focus {
-            let h = vec2(r.wall, r.wall) * 0.5;
-            let inner = Rect::from_min_max(r.pos + h, r.pos + r.size - h);
-            let tint = if mono { Color32::from_gray(235) } else { ROOM_TINT };
-            draw::Sink::fill(&mut sink, &[inner.left_top(), inner.right_top(), inner.right_bottom(), inner.left_bottom()], tint);
-        }
-        draw::draw_plan(&mut sink, &plan.objects, &pal, show);
-        if show.dimensions {
-            if overall_dims {
-                draw::overall_dimensions(&mut sink, plan, &pal, show);
+        draw::draw_plan(&mut sink, &plan.objects, &pal, &drawing);
+        match rooms.as_slice() {
+            [room] if show.dimensions => {
+                let inner = sheet::interior(room);
+                let off = draw::Sink::px(&sink) * 40.0 + room.wall;
+                draw::dimension(&mut sink, inner.left_bottom(), inner.right_bottom(), vec2(0.0, 1.0), off, &pal, show.units);
+                draw::dimension(&mut sink, inner.right_top(), inner.right_bottom(), vec2(1.0, 0.0), off, &pal, show.units);
             }
-            if let Some(r) = focus {
-                draw::object_dimensions(&mut sink, &Obj::Room(r.clone()), &pal, show.units);
+            _ => draw::overall_dimensions(&mut sink, plan, &pal, show),
+        }
+    }
+    if show.furniture && show.furniture_names {
+        let color = if mono { Color32::BLACK } else { DIM_TEXT };
+        for x in &plan.objects {
+            if let Obj::Fixture(f) = x {
+                let b = x.bounds();
+                let tf = |p: Pos2| origin + p.to_vec2() * scale;
+                sheet::name_item(page, Rect::from_min_max(tf(b.min), tf(b.max)), &f.name, color);
             }
         }
     }
     page.unclip();
     page.rect_stroke(area, 0.6, RULE);
-    let label = format!("Scale 1:{}", n as u32);
-    page.text(area.max.x - 4.0, area.max.y - 5.0, 8.0, false, DIM_TEXT, Align::Right, &label);
-    label
+}
+
+/// A height, starred when it is the usual one rather than one that was entered.
+fn height(u: Units, mm: f32, entered: bool) -> String {
+    format!("{}{}", u.len(mm), if entered { "" } else { "*" })
+}
+
+/// The room's ceiling height, or its lowest and highest where it varies.
+fn ceiling_range(u: Units, r: &Room) -> String {
+    let heights: Vec<f32> = (0..4).flat_map(|side| r.profile(side)).map(|p| p.1).collect();
+    let low = heights.iter().copied().fold(f32::MAX, f32::min);
+    let high = heights.iter().copied().fold(0.0, f32::max);
+    if high - low < 1.0 {
+        height(u, r.ceiling(), r.height.is_some())
+    } else {
+        format!("{} to {}", u.len(low), u.len(high))
+    }
 }
 
 fn rooms_touching(plan: &Plan, p: Pos2, tol: f32) -> String {
@@ -262,12 +310,53 @@ fn room_containing(plan: &Plan, p: Pos2) -> String {
         .unwrap_or_else(|| "-".into())
 }
 
-fn yes_no(b: bool) -> String {
-    if b { "Yes" } else { "No" }.into()
-}
-
 fn at(u: Units, p: Pos2) -> String {
     format!("{}, {}", u.len(p.x), u.len(p.y))
+}
+
+/// Rows of the key table under a room drawing, one per piece of furniture.
+fn item_rows(plan: &Plan, room: &Room, u: Units) -> Vec<[String; 4]> {
+    let inner = sheet::interior(room);
+    sheet::items(plan, room)
+        .iter()
+        .map(|it| {
+            let name = if it.fixture.name.is_empty() { "(unnamed)" } else { it.fixture.name.as_str() };
+            [
+                format!("{}. {name}", it.number),
+                format!("{} x {}", u.len(it.footprint.width()), u.len(it.footprint.height())),
+                u.len((it.footprint.min.x - inner.min.x).max(0.0)),
+                u.len((it.footprint.min.y - inner.min.y).max(0.0)),
+            ]
+        })
+        .collect()
+}
+
+/// The key table, in two columns to leave the drawing as tall as possible.
+fn key_table(page: &mut Page, top: f32, w: f32, rows: &[[String; 4]]) {
+    let col = (w - 2.0 * MARGIN - 12.0) / 2.0;
+    let per_col = rows.len().div_ceil(2);
+    for (c, chunk) in rows.chunks(per_col.max(1)).enumerate() {
+        let x = MARGIN + c as f32 * (col + 12.0);
+        let at = [x + 3.0, x + col * 0.34, x + col * 0.64, x + col * 0.82];
+        page.rect_fill(Rect::from_min_max(pos2(x, top), pos2(x + col, top + KEY_ROW)), HEAD_BG);
+        for (i, head) in ["Furniture", "Width x depth", "From left wall", "From top wall"].iter().enumerate() {
+            page.text(at[i], top + 8.5, 7.5, true, TEXT, Align::Left, head);
+        }
+        for (n, row) in chunk.iter().enumerate() {
+            let y = top + KEY_ROW * (n + 1) as f32;
+            for (i, cell) in row.iter().enumerate() {
+                let next = at.get(i + 1).copied().unwrap_or(x + col);
+                let fit = fit_text(cell, next - at[i] - 4.0, 7.5);
+                page.text(at[i], y + 8.5, 7.5, false, TEXT, Align::Left, &fit);
+            }
+            page.line(pos2(x, y + KEY_ROW), pos2(x + col, y + KEY_ROW), 0.3, RULE);
+        }
+    }
+}
+const KEY_ROW: f32 = 12.0;
+
+fn rooms_of(plan: &Plan) -> Vec<&Room> {
+    plan.objects.iter().filter_map(|x| if let Obj::Room(r) = x { Some(r) } else { None }).collect()
 }
 
 /// Build the whole report as PDF bytes.
@@ -277,9 +366,9 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
     let title = if o.title.trim().is_empty() { "Floor plan report".to_string() } else { o.title.trim().to_string() };
     let mut d = Doc { pages: Vec::new(), w, h, y: 0.0, title: title.clone() };
     let u = o.show.units;
-    let rooms: Vec<&Room> = plan.objects.iter().filter_map(|x| if let Obj::Room(r) = x { Some(r) } else { None }).collect();
+    let rooms = rooms_of(plan);
     let count = |k: fn(&Obj) -> bool| plan.objects.iter().filter(|x| k(x)).count();
-    let world_all = plan.bounds().unwrap_or(Rect::from_min_size(Pos2::ZERO, vec2(10_000.0, 8000.0)));
+    let meta = format!("{file_name}   |   {date}   |   Units: {}", u.label());
 
     // ---- summary and overall view ----
     if o.summary || o.overall_view {
@@ -288,22 +377,68 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
         let y = d.y + 14.0;
         d.page().text(MARGIN, y, 20.0, true, TEXT, Align::Left, &title);
         d.y = y + 6.0;
-        d.note(&format!("{file_name}   |   {date}   |   Units: {}", u.label()));
+        d.note(&meta);
         if o.summary {
             let mut facts = vec![
                 ("Rooms".to_string(), rooms.len().to_string()),
                 ("Total floor area".to_string(), u.area(rooms.iter().map(|r| r.area_m2() * 1.0e6).sum())),
             ];
-            if let Some(b) = plan.shell_bounds() {
-                facts.push(("Overall size".into(), format!("{} x {}", u.len(b.width()), u.len(b.height()))));
+            let size = |r: &Room| {
+                let inner = sheet::interior(r);
+                format!("{} x {}", u.len(inner.width()), u.len(inner.height()))
+            };
+            match rooms.as_slice() {
+                [room] => {
+                    facts.push(("Inside the walls".into(), size(room)));
+                    facts.push(("Ceiling height".into(), height(u, room.ceiling(), room.height.is_some())));
+                    for c in &room.ceilings {
+                        let side = usize::from(c.wall);
+                        let points = room.profile(side);
+                        let heights: Vec<String> = points.iter().map(|p| u.len(p.1)).collect();
+                        facts.push((format!("Ceiling, {} wall", elevation::WALLS[side].to_lowercase()), heights.join(" to ")));
+                    }
+                }
+                _ => {
+                    if let Some(b) = plan.shell_bounds() {
+                        facts.push(("Overall size".into(), format!("{} x {}", u.len(b.width()), u.len(b.height()))));
+                    }
+                }
             }
-            facts.push(("Doors".into(), count(|x| matches!(x, Obj::Door(_))).to_string()));
-            facts.push(("Windows".into(), count(|x| matches!(x, Obj::Window(_))).to_string()));
-            facts.push(("Furniture items".into(), count(|x| matches!(x, Obj::Fixture(_))).to_string()));
-            facts.push(("Free-standing walls".into(), count(|x| matches!(x, Obj::Wall(_))).to_string()));
-            facts.push(("Notes".into(), count(|x| matches!(x, Obj::Label(_))).to_string()));
+            let counts = [
+                ("Doors", count(|x| matches!(x, Obj::Door(_)))),
+                ("Windows", count(|x| matches!(x, Obj::Window(_)))),
+                ("Furniture items", count(|x| matches!(x, Obj::Fixture(_)))),
+                ("Free-standing walls", count(|x| matches!(x, Obj::Wall(_)))),
+                ("Notes", count(|x| matches!(x, Obj::Label(_)))),
+            ];
+            facts.extend(counts.iter().filter(|c| c.1 > 0).map(|c| (c.0.to_string(), c.1.to_string())));
             d.y += 6.0;
             d.facts(&facts);
+            // Each room's details, with its furniture listed in full.
+            for room in &rooms {
+                let name = if room.name.is_empty() { "(unnamed)" } else { room.name.as_str() };
+                let openings = |door: bool| {
+                    plan.objects
+                        .iter()
+                        .filter(|x| match x {
+                            Obj::Door(dr) => door && sheet::on_wall(room, dr.pos, dr.width).is_some(),
+                            Obj::Window(wn) => !door && sheet::on_wall(room, wn.pos, wn.width).is_some(),
+                            _ => false,
+                        })
+                        .count()
+                };
+                let items: Vec<String> = sheet::items(plan, room).iter().map(|i| i.fixture.name.clone()).collect();
+                let items = if items.is_empty() { "-".to_string() } else { items.join(", ") };
+                if rooms.len() > 1 {
+                    let line = format!("{}, {}, {} door(s), {} window(s)", size(room), u.area(room.area_m2() * 1.0e6), openings(true), openings(false));
+                    d.labelled(name, &line);
+                    d.labelled("", &items);
+                } else {
+                    d.labelled("Room", name);
+                    d.labelled("Furniture", &items);
+                }
+            }
+            d.y += 4.0;
         }
         if o.overall_view && !plan.objects.is_empty() {
             if d.bottom() - d.y < 220.0 {
@@ -311,13 +446,12 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
             }
             d.heading("Whole plan", 12.0);
             let area = Rect::from_min_max(pos2(MARGIN, d.y + 4.0), pos2(w - MARGIN, d.bottom()));
-            let pad = world_all.width().max(world_all.height()) * 0.06 + 1200.0;
-            plan_view(d.page(), area, world_all.expand(pad), plan, &o.show, o.black_and_white, None, true);
+            plan_view(d.page(), area, plan, &o.show, o.black_and_white);
             d.y = d.bottom();
         }
     }
 
-    // ---- one page per room ----
+    // ---- one sheet per room ----
     if o.room_views {
         let n_rooms = rooms.len();
         for (i, r) in rooms.iter().enumerate() {
@@ -326,34 +460,59 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
             }
             d.new_page();
             let name = if r.name.is_empty() { "(unnamed)".to_string() } else { r.name.clone() };
+            let inner = sheet::interior(r);
             d.heading(&format!("Room {} of {}: {}", i + 1, n_rooms, name), 15.0);
-            let inside = Rect::from_min_size(r.pos, r.size);
-            let mut doors = 0;
-            let mut windows = 0;
-            let mut items: Vec<String> = Vec::new();
-            for x in &plan.objects {
-                match x {
-                    Obj::Door(dr) if r.edges().iter().any(|e| seg_dist(dr.pos, e.a, e.b).0 <= e.t / 2.0 + 5.0) => doors += 1,
-                    Obj::Window(wn) if r.edges().iter().any(|e| seg_dist(wn.pos, e.a, e.b).0 <= e.t / 2.0 + 5.0) => windows += 1,
-                    Obj::Fixture(f) if inside.contains(f.pos) => items.push(f.name.clone()),
-                    _ => {}
+            d.note(&format!(
+                "Inside the walls: {} wide x {} deep, {}. Teal lines measure along the walls; orange lines show open floor.",
+                u.len(inner.width()),
+                u.len(inner.height()),
+                u.area(r.area_m2() * 1.0e6)
+            ));
+
+            let rows = item_rows(plan, r, u);
+            let table_h = if rows.is_empty() { 0.0 } else { KEY_ROW * (rows.len().div_ceil(2) + 1) as f32 + 6.0 };
+            // A very long list goes to the next page so the drawing keeps its size.
+            let beside = table_h <= (d.bottom() - d.y) * 0.3;
+            let bottom = d.bottom() - if beside { table_h } else { 0.0 };
+            let area = Rect::from_min_max(pos2(MARGIN, d.y + 2.0), pos2(w - MARGIN, bottom));
+            sheet::draw_room(d.page(), area, plan, r, &o.show, o.black_and_white);
+            if !rows.is_empty() {
+                if beside {
+                    key_table(d.page(), bottom + 6.0, w, &rows);
+                } else {
+                    let cells: Vec<Vec<String>> = rows.iter().map(|r| r.to_vec()).collect();
+                    d.new_page();
+                    d.table(&format!("Furniture in {name}"), &["Furniture", "Width x depth", "From left wall", "From top wall"], &[18.0, 14.0, 10.0, 10.0], &cells);
                 }
             }
-            let facts = vec![
-                ("Width".to_string(), u.len(r.size.x)),
-                ("Depth".to_string(), u.len(r.size.y)),
-                ("Clear inside".to_string(), format!("{} x {}", u.len((r.size.x - r.wall).max(0.0)), u.len((r.size.y - r.wall).max(0.0)))),
-                ("Floor area".to_string(), u.area(r.area_m2() * 1.0e6)),
-                ("Wall thickness".to_string(), u.len(r.wall)),
-                ("Doors / windows".to_string(), format!("{doors} / {windows}")),
-                ("Position (left, top)".to_string(), at(u, r.pos)),
-                ("Furniture".to_string(), if items.is_empty() { "-".into() } else { items.join(", ") }),
-            ];
-            d.facts(&facts);
-            let area = Rect::from_min_max(pos2(MARGIN, d.y + 6.0), pos2(w - MARGIN, d.bottom()));
-            let world = inside.expand(r.wall / 2.0 + 1500.0);
-            plan_view(d.page(), area, world, plan, &o.show, o.black_and_white, Some(r), false);
             d.y = d.bottom();
+        }
+    }
+
+    // ---- side views of the walls, two to a page ----
+    if o.wall_views {
+        for (i, r) in rooms.iter().enumerate() {
+            if o.skip_rooms.contains(&i) {
+                continue;
+            }
+            let name = if r.name.is_empty() { "(unnamed)" } else { r.name.as_str() };
+            for pair in [[0, 2], [3, 1]] {
+                d.new_page();
+                d.heading(&format!("{name}: {} and {} walls", elevation::WALLS[pair[0]], elevation::WALLS[pair[1]].to_lowercase()), 15.0);
+                d.note("Each wall as you see it standing in the room. Furniture within 12 inches (305 mm) of the wall is shown.");
+                let views = pair.map(|side| elevation::view(plan, r, side));
+                let area = Rect::from_min_max(pos2(MARGIN, d.y + 4.0), pos2(w - MARGIN, d.bottom() - 12.0));
+                let (cells, scale) = elevation::layout(area, &views[0], &views[1]);
+                for (cell, view) in cells.iter().zip(&views) {
+                    let tallest = views[0].tallest().max(views[1].tallest());
+                    elevation::draw(d.page(), *cell, scale, tallest, view, u, o.black_and_white);
+                }
+                if views.iter().any(|v| v.ceiling_assumed || v.parts.iter().any(|p| p.assumed)) {
+                    let y = d.bottom() - 2.0;
+                    d.page().text(MARGIN, y, 8.0, false, DIM_TEXT, Align::Left, "* Typical height, not measured. Enter the real one in the app's Properties panel.");
+                }
+                d.y = d.bottom();
+            }
         }
     }
 
@@ -363,59 +522,68 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
         d.heading("Schedules: every object and its properties", 15.0);
         let mut rows = Vec::new();
         for (i, r) in rooms.iter().enumerate() {
+            let inner = sheet::interior(r);
             rows.push(vec![
                 (i + 1).to_string(),
                 if r.name.is_empty() { "(unnamed)".into() } else { r.name.clone() },
-                u.len(r.size.x),
-                u.len(r.size.y),
-                u.len(r.wall),
+                u.len(inner.width()),
+                u.len(inner.height()),
                 u.area(r.area_m2() * 1.0e6),
-                yes_no(r.show_area),
-                at(u, r.pos),
+                ceiling_range(u, r),
             ]);
         }
-        d.table("Rooms", &["#", "Name", "Width", "Depth", "Wall", "Floor area", "Area shown", "Left, top"], &[3.0, 14.0, 9.0, 9.0, 8.0, 9.0, 7.0, 16.0], &rows);
+        let assumed = plan.objects.iter().any(|o| match o {
+            Obj::Room(r) => r.height.is_none(),
+            Obj::Door(d) => d.height.is_none(),
+            Obj::Window(w) => w.height.is_none() || w.sill.is_none(),
+            Obj::Fixture(f) => f.height.is_none(),
+            _ => false,
+        });
+        if assumed {
+            d.note("* Typical height, not measured.");
+        }
+        d.table("Rooms (inside the walls)", &["#", "Name", "Width", "Depth", "Floor area", "Ceiling"], &[3.0, 24.0, 12.0, 12.0, 12.0, 10.0], &rows);
+
+        // The wall and distance from its corner, in the first room the opening belongs to.
+        let placed = |p: Pos2, width: f32| -> (String, String, String) {
+            let found = rooms.iter().find_map(|r| sheet::on_wall(r, p, width));
+            match found {
+                Some(a) => (rooms_touching(plan, p, 5.0), a.wall.to_string(), u.len(a.from_corner)),
+                None => ("-".into(), "-".into(), "-".into()),
+            }
+        };
 
         let mut rows = Vec::new();
         for x in &plan.objects {
             if let Obj::Door(dr) = x {
-                let swing = match dr.style {
-                    DoorStyle::Single | DoorStyle::Double => format!("{:.0}°", dr.sweep),
-                    _ => "-".into(),
-                };
+                let swings = matches!(dr.style, DoorStyle::Single | DoorStyle::Double);
+                let swing = if swings { format!("{:.0}°", dr.sweep) } else { "-".into() };
                 let hinge = if dr.style == DoorStyle::Single { if dr.hinge_right { "Right" } else { "Left" }.to_string() } else { "-".into() };
-                rows.push(vec![
-                    (rows.len() + 1).to_string(),
-                    dr.style.label().into(),
-                    u.len(dr.width),
-                    u.len(dr.wall),
-                    swing,
-                    hinge,
-                    if dr.swing_out { "Outward" } else { "Inward" }.into(),
-                    format!("{:.0}°", dr.angle),
-                    rooms_touching(plan, dr.pos, 5.0),
-                    at(u, dr.pos),
-                ]);
+                let opens = if !swings { "-" } else if dr.swing_out { "Outward" } else { "Inward" };
+                let (room, wall, from) = placed(dr.pos, dr.width);
+                rows.push(vec![(rows.len() + 1).to_string(), dr.style.label().into(), u.len(dr.width), height(u, dr.head(), dr.height.is_some()), swing, hinge, opens.into(), room, wall, from]);
             }
         }
-        d.table("Doors", &["#", "Style", "Width", "Wall", "Swing", "Hinge", "Opens", "Direction", "Between", "Centre"], &[3.0, 10.0, 8.0, 7.0, 6.0, 6.0, 7.0, 7.0, 16.0, 15.0], &rows);
+        d.table("Doors", &["#", "Style", "Width", "Height", "Swing", "Hinge", "Opens", "Room", "Wall", "From corner"], &[3.0, 12.0, 8.0, 8.0, 6.0, 6.0, 8.0, 16.0, 8.0, 10.0], &rows);
 
         let mut rows = Vec::new();
         for x in &plan.objects {
             if let Obj::Window(wn) = x {
+                let (room, wall, from) = placed(wn.pos, wn.width);
                 rows.push(vec![
                     (rows.len() + 1).to_string(),
                     u.len(wn.width),
-                    u.len(wn.wall),
+                    height(u, wn.tall(), wn.height.is_some()),
+                    height(u, wn.sill_height(), wn.sill.is_some()),
                     wn.panes.to_string(),
                     if wn.double_glazed { "Double" } else { "Single" }.into(),
-                    format!("{:.0}°", wn.angle),
-                    rooms_touching(plan, wn.pos, 5.0),
-                    at(u, wn.pos),
+                    room,
+                    wall,
+                    from,
                 ]);
             }
         }
-        d.table("Windows", &["#", "Width", "Wall", "Panes", "Glazing", "Direction", "Room", "Centre"], &[3.0, 9.0, 8.0, 6.0, 8.0, 8.0, 18.0, 16.0], &rows);
+        d.table("Windows", &["#", "Width", "Height", "Sill", "Panes", "Glazing", "Room", "Wall", "From corner"], &[3.0, 10.0, 9.0, 9.0, 6.0, 8.0, 20.0, 8.0, 10.0], &rows);
 
         let mut rows = Vec::new();
         for x in &plan.objects {
@@ -425,19 +593,27 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
                     Shape::Rounded => "Rounded",
                     Shape::Ellipse => "Oval",
                 };
+                let foot = x.bounds();
+                let home = rooms.iter().find(|r| Rect::from_min_size(r.pos, r.size).contains(f.pos));
+                let (left, top) = home.map_or(("-".to_string(), "-".to_string()), |r| {
+                    let inner = sheet::interior(r);
+                    (u.len((foot.min.x - inner.min.x).max(0.0)), u.len((foot.min.y - inner.min.y).max(0.0)))
+                });
                 rows.push(vec![
                     (rows.len() + 1).to_string(),
                     f.name.clone(),
                     shape.into(),
                     u.len(f.size.x),
                     u.len(f.size.y),
+                    height(u, f.tall(), f.height.is_some()),
                     format!("{:.0}°", f.angle),
                     room_containing(plan, f.pos),
-                    at(u, f.pos),
+                    left,
+                    top,
                 ]);
             }
         }
-        d.table("Furniture and fittings", &["#", "Name", "Shape", "Width", "Depth", "Turned", "Room", "Centre"], &[3.0, 12.0, 8.0, 8.0, 8.0, 6.0, 14.0, 16.0], &rows);
+        d.table("Furniture and fittings", &["#", "Name", "Shape", "Width", "Depth", "Height", "Turned", "Room", "From left wall", "From top wall"], &[3.0, 14.0, 8.0, 8.0, 8.0, 8.0, 6.0, 12.0, 10.0, 10.0], &rows);
 
         let mut rows = Vec::new();
         for x in &plan.objects {
@@ -486,5 +662,15 @@ mod tests {
         assert!(pages > rooms, "summary page plus one per room");
         let fewer = build(&plan, &ReportOptions { schedules: false, skip_rooms: vec![0], ..Default::default() }, "s", "t");
         assert!(String::from_utf8_lossy(&fewer).matches("/Type /Page ").count() < pages, "skipping a room drops its page");
+    }
+
+    #[test]
+    fn one_room_plan_has_an_overview_and_a_room_sheet() {
+        let mut plan = Plan::sample();
+        plan.objects.truncate(1);
+        let opts = ReportOptions { schedules: false, ..Default::default() };
+        let bytes = build(&plan, &opts, "one", "today");
+        // Overview, room sheet and two pages of walls.
+        assert_eq!(String::from_utf8_lossy(&bytes).matches("/Type /Page ").count(), 4);
     }
 }

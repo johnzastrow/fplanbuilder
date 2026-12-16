@@ -7,10 +7,13 @@
 mod app;
 mod chat;
 mod draw;
+mod elevation;
 mod model;
 mod pdf;
 mod report;
+mod sheet;
 mod units;
+mod walls;
 
 use std::path::PathBuf;
 
@@ -80,6 +83,9 @@ fn main() -> eframe::Result<()> {
         }
         let mut opts = report::ReportOptions::default();
         opts.show.units = plan.units;
+        if plan.units.is_imperial() {
+            opts.paper = report::Paper::Letter;
+        }
         let name = file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Sample plan".into());
         let date = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         let bytes = report::build(&plan, &opts, &name, &date);
@@ -108,6 +114,9 @@ fn main() -> eframe::Result<()> {
         .with_title("Floor Plan Builder")
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([900.0, 560.0]);
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")) {
+        viewport = viewport.with_icon(icon);
+    }
     if shot.is_some() {
         // A check run must never take focus away from the person.
         viewport = viewport.with_active(false);

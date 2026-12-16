@@ -21,9 +21,13 @@ SourceDir=..
 OutputDir=.
 OutputBaseFilename=fplanbuilder-windows-x86_64-setup
 UninstallDisplayIcon={app}\fplanbuilder.exe
+SetupIconFile=assets\icon.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
 [Files]
 Source: "target\release\fplanbuilder.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -31,6 +35,7 @@ Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Floor Plan Builder"; Filename: "{app}\fplanbuilder.exe"
+Name: "{autodesktop}\Floor Plan Builder"; Filename: "{app}\fplanbuilder.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\fplanbuilder.exe"; Description: "Start Floor Plan Builder"; Flags: nowait postinstall skipifsilent

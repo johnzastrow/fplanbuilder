@@ -4,9 +4,9 @@ use crate::chat::{self, Backend, Message, Outcome, Who};
 use crate::draw::{self, Palette, PainterSink, Show};
 use crate::report::{self as rpt, ReportOptions};
 use crate::units::Units;
+use crate::walls::WallEditor;
 use crate::model::{
-    category_for, dir, rot, seg_dist, DoorStyle, Gallery, GalleryItem, Obj, Plan, Room, Shape, Wall, MAX_FILE_BYTES,
-};
+    category_for, dir, rot, seg_dist, DoorStyle, Gallery, GalleryItem, Obj, Plan, Room, Shape, Wall, MAX_FILE_BYTES};
 use egui::{
     pos2, vec2, Align2, Color32, Context, CursorIcon, FontId, Key, KeyboardShortcut, Modifiers, PointerButton, Pos2,
     Rect, Sense, Stroke, StrokeKind, Vec2,
@@ -100,6 +100,8 @@ pub struct App {
     undo: Vec<Plan>,
     redo: Vec<Plan>,
     prop_undo_armed: bool,
+    walls_open: bool,
+    walls: WallEditor,
     tool: Tool,
     selected: Option<usize>,
     drag: Option<Drag>,
@@ -185,13 +187,17 @@ impl App {
             },
             None => Gallery::defaults(),
         };
+        let sample = Plan::sample();
+        let show = Show { units: sample.units, ..Show::default() };
         let mut app = App {
-            plan: Plan::sample(),
+            plan: sample,
             path: None,
             dirty: false,
             undo: Vec::new(),
             redo: Vec::new(),
             prop_undo_armed: false,
+            walls_open: false,
+            walls: WallEditor::default(),
             tool: Tool::Select,
             selected: None,
             drag: None,
@@ -203,8 +209,9 @@ impl App {
             grid_on: true,
             snap_on: true,
             ortho_on: true,
-            show: Show::default(),
-            report_opts: ReportOptions::default(),
+            show,
+            // Plans in feet and inches are most likely printed on US paper.
+            report_opts: ReportOptions { paper: if show.units.is_imperial() { rpt::Paper::Letter } else { rpt::Paper::A4 }, ..ReportOptions::default() },
             report_open: false,
             grid: 50.0,
             wall_thickness: 100.0,
@@ -1122,7 +1129,7 @@ impl App {
                 }
             }
             if ui.button("New item").on_hover_text("Make a new gallery item from scratch").clicked() {
-                let obj = Obj::Fixture(crate::model::Fixture { pos: Pos2::ZERO, size: vec2(1000.0, 600.0), angle: 0.0, shape: Shape::Rect, name: "Item".into() });
+                let obj = Obj::Fixture(crate::model::Fixture { pos: Pos2::ZERO, size: vec2(1000.0, 600.0), angle: 0.0, shape: Shape::Rect, name: "Item".into(), height: None, raise: None });
                 self.gallery_edit = Some((None, GalleryItem { name: "New item".into(), category: "Furniture".into(), obj }));
             }
             if ui.button("Import").on_hover_text("Add items from a gallery file").clicked() {
@@ -1173,6 +1180,12 @@ impl App {
                 }
                 self.dirty = true;
                 self.plan.objects[i] = o.clone();
+            }
+            if matches!(o, Obj::Room(_)) {
+                ui.add_space(6.0);
+                if ui.button("Walls and ceiling...").on_hover_text("See each wall face on and shape a sloped ceiling").clicked() {
+                    self.walls_open = true;
+                }
             }
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
@@ -1264,6 +1277,35 @@ impl App {
         if !ui.ctx().input(|i| i.pointer.any_down()) && ui.ctx().memory(|m| m.focused().is_none()) {
             self.prop_undo_armed = false;
         }
+    }
+
+    /// The wall editor for the selected room; it closes when something else is selected.
+    fn walls_window(&mut self, ctx: &Context) {
+        if !self.walls_open {
+            return;
+        }
+        let Some((i, Obj::Room(mut room))) = self.selected.and_then(|i| self.plan.objects.get(i).map(|o| (i, o.clone()))) else {
+            self.walls_open = false;
+            return;
+        };
+        let mut open = true;
+        let mut changed = false;
+        let title = if room.name.is_empty() { "Walls and ceiling".to_string() } else { format!("Walls and ceiling: {}", room.name) };
+        egui::Window::new(title).id(egui::Id::new("walls_window")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+            changed = self.walls.show(ui, &self.plan, &mut room);
+        });
+        if changed {
+            let mut o = Obj::Room(room);
+            o.sanitize();
+            // One undo step for a whole drag or a whole typed value.
+            if !self.prop_undo_armed {
+                self.push_undo();
+                self.prop_undo_armed = true;
+            }
+            self.dirty = true;
+            self.plan.objects[i] = o;
+        }
+        self.walls_open = open;
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -1591,6 +1633,7 @@ impl App {
                     cols[0].checkbox(&mut o.summary, "Summary of the plan");
                     cols[0].checkbox(&mut o.overall_view, "Whole plan view");
                     cols[0].checkbox(&mut o.room_views, "A zoomed view of each room");
+                    cols[0].checkbox(&mut o.wall_views, "A side view of each wall");
                     cols[0].checkbox(&mut o.schedules, "Lists of every object and its properties");
                     cols[1].label(egui::RichText::new("Rooms to zoom into").strong());
                     if rooms.is_empty() {
@@ -1599,7 +1642,7 @@ impl App {
                     egui::ScrollArea::vertical().id_salt("rep_rooms").max_height(170.0).show(&mut cols[1], |ui| {
                         for (i, name) in rooms.iter().enumerate() {
                             let mut on = !o.skip_rooms.contains(&i);
-                            if ui.add_enabled(o.room_views, egui::Checkbox::new(&mut on, name)).changed() {
+                            if ui.add_enabled(o.room_views || o.wall_views, egui::Checkbox::new(&mut on, name)).changed() {
                                 if on {
                                     o.skip_rooms.retain(|x| *x != i);
                                 } else {
@@ -1639,7 +1682,7 @@ impl App {
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    let any = o.summary || o.overall_view || o.room_views || o.schedules;
+                    let any = o.summary || o.overall_view || o.room_views || o.wall_views || o.schedules;
                     if ui.add_enabled(any, egui::Button::new("Save PDF...")).clicked() {
                         save = true;
                     }
@@ -1647,7 +1690,7 @@ impl App {
                         cancel = true;
                     }
                     let pages = usize::from(o.summary || o.overall_view)
-                        + if o.room_views { rooms.len().saturating_sub(o.skip_rooms.len()) } else { 0 }
+                        + rooms.len().saturating_sub(o.skip_rooms.len()) * (usize::from(o.room_views) + 2 * usize::from(o.wall_views))
                         + usize::from(o.schedules);
                     ui.label(egui::RichText::new(format!("About {pages} page(s) or more")).small().color(tok::TEXT_DIM));
                 });
@@ -1847,11 +1890,11 @@ fn template_of(kind: &str) -> Obj {
         .into_iter()
         .find(|it| it.obj.kind_name() == kind)
         .map(|it| it.obj)
-        .unwrap_or(Obj::Room(Room { pos: Pos2::ZERO, size: vec2(3000.0, 3000.0), wall: 200.0, name: "Room".into(), show_area: true }))
+        .unwrap_or(Obj::Room(Room { pos: Pos2::ZERO, size: vec2(3000.0, 3000.0), wall: 200.0, name: "Room".into(), show_area: true, height: None, ceilings: Vec::new() }))
 }
 
 /// A length field shown and typed in the plan's units; the value stays in millimetres.
-fn len_value(ui: &mut egui::Ui, u: Units, v: &mut f32, min: f32, max: f32) -> egui::Response {
+pub(crate) fn len_value(ui: &mut egui::Ui, u: Units, v: &mut f32, min: f32, max: f32) -> egui::Response {
     ui.add(
         egui::DragValue::new(v)
             .speed(u.drag_speed())
@@ -1867,6 +1910,27 @@ fn mm(ui: &mut egui::Ui, u: Units, label: &str, v: &mut f32, min: f32, max: f32)
     let r = len_value(ui, u, v, min, max);
     ui.end_row();
     r.changed()
+}
+
+/// A height that may not have been entered yet: shows the usual value until it is.
+fn height_row(ui: &mut egui::Ui, u: Units, label: &str, v: &mut Option<f32>, typical: f32) -> bool {
+    ui.label(label);
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let mut h = v.unwrap_or(typical);
+        if len_value(ui, u, &mut h, 0.0, 30_000.0).changed() {
+            *v = Some(h);
+            changed = true;
+        }
+        if v.is_none() {
+            ui.label(egui::RichText::new("typical").small().color(tok::TEXT_DIM));
+        } else if ui.small_button("Reset").on_hover_text("Go back to the typical height").clicked() {
+            *v = None;
+            changed = true;
+        }
+    });
+    ui.end_row();
+    changed
 }
 
 /// The show/hide switches shared by the plan and the report.
@@ -1900,6 +1964,11 @@ fn edit_obj(ui: &mut egui::Ui, o: &mut Obj, id: &str, u: Units) -> bool {
             c |= mm(ui, u, "Width", &mut r.size.x, 300.0, 200_000.0);
             c |= mm(ui, u, "Depth", &mut r.size.y, 300.0, 200_000.0);
             c |= mm(ui, u, "Wall thickness", &mut r.wall, 10.0, 2000.0);
+            let old = r.ceiling();
+            if height_row(ui, u, "Ceiling height", &mut r.height, crate::model::CEILING) {
+                r.follow_ceiling(old);
+                c = true;
+            }
             c |= mm(ui, u, "Left (X)", &mut r.pos.x, -1e7, 1e7);
             c |= mm(ui, u, "Top (Y)", &mut r.pos.y, -1e7, 1e7);
             ui.label("Show area");
@@ -1918,6 +1987,7 @@ fn edit_obj(ui: &mut egui::Ui, o: &mut Obj, id: &str, u: Units) -> bool {
             });
             ui.end_row();
             c |= mm(ui, u, "Width", &mut d.width, 200.0, 10_000.0);
+            c |= height_row(ui, u, "Height", &mut d.height, crate::model::DOOR_HEAD);
             c |= mm(ui, u, "Wall thickness", &mut d.wall, 10.0, 2000.0);
             if matches!(d.style, DoorStyle::Single | DoorStyle::Double) {
                 c |= deg(ui, "Swing angle", &mut d.sweep, 10.0, 180.0);
@@ -1940,6 +2010,8 @@ fn edit_obj(ui: &mut egui::Ui, o: &mut Obj, id: &str, u: Units) -> bool {
         }
         Obj::Window(w) => {
             c |= mm(ui, u, "Width", &mut w.width, 200.0, 20_000.0);
+            c |= height_row(ui, u, "Height", &mut w.height, crate::model::WINDOW_TALL);
+            c |= height_row(ui, u, "Sill height", &mut w.sill, crate::model::WINDOW_SILL);
             c |= mm(ui, u, "Wall thickness", &mut w.wall, 10.0, 2000.0);
             ui.label("Panes");
             c |= ui.add(egui::DragValue::new(&mut w.panes).range(1..=8)).changed();
@@ -1976,6 +2048,9 @@ fn edit_obj(ui: &mut egui::Ui, o: &mut Obj, id: &str, u: Units) -> bool {
             ui.end_row();
             c |= mm(ui, u, "Width", &mut f.size.x, 50.0, 50_000.0);
             c |= mm(ui, u, "Depth", &mut f.size.y, 50.0, 50_000.0);
+            let (tall, raise) = crate::model::typical_heights(&f.name);
+            c |= height_row(ui, u, "Height", &mut f.height, tall);
+            c |= height_row(ui, u, "Off the floor", &mut f.raise, raise);
             c |= deg(ui, "Direction", &mut f.angle, 0.0, 359.0);
         }
         Obj::Label(l) => {
@@ -2034,6 +2109,7 @@ impl eframe::App for App {
         self.gallery_editor(ctx);
         self.dialogs(ctx);
         self.report_window(ctx);
+        self.walls_window(ctx);
         self.screenshot(ctx);
     }
 }

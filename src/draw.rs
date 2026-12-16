@@ -88,6 +88,10 @@ pub trait Sink {
     fn line(&mut self, pts: &[Pos2], width_px: f32, color: Color32, closed: bool);
     /// Text centred at `pos`. `size` is world height; `min_px` keeps it readable when zoomed out.
     fn text(&mut self, pos: Pos2, size: f32, min_px: f32, color: Color32, text: &str);
+    /// Text for a vertical dimension line. Outputs that can turn text override this.
+    fn side_text(&mut self, pos: Pos2, size: f32, min_px: f32, color: Color32, text: &str) {
+        self.text(pos, size, min_px, color, text);
+    }
     /// World units per screen pixel.
     fn px(&self) -> f32;
     fn wants_text(&self) -> bool {
@@ -412,7 +416,11 @@ pub fn dimension(s: &mut dyn Sink, a: Pos2, b: Pos2, normal: Vec2, off: f32, pal
     }
     let mid = da + (db - da) * 0.5 + normal * px * 9.0;
     if len / px > 30.0 {
-        s.text(mid, px * 12.0, 11.0, pal.dim, &units.dim(len));
+        if d.x.abs() < d.y.abs() {
+            s.side_text(mid, px * 12.0, 11.0, pal.dim, &units.dim(len));
+        } else {
+            s.text(mid, px * 12.0, 11.0, pal.dim, &units.dim(len));
+        }
     }
 }
 

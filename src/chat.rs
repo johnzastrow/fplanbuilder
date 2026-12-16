@@ -132,6 +132,12 @@ Object kinds (JSON; the "type" field picks the kind):
   away from the middle of each room, where the room's name and area are written (put beds and sofas against walls).
 - Label: {"type":"Label","pos":{"x":0,"y":0},"text":"Note","size":300}
 
+Heights are optional, in millimetres; give them only when the person does: Room "height" (ceiling), Door "height",
+Window "height" and "sill", Fixture "height" and "raise" (off the floor). Where a ceiling is not flat along a wall, the Room has "ceilings":[{"wall":0,"left":1200,"right":2400,
+"breaks":[{"at":900,"height":2400}]}] (wall 0 top, 1 right, 2 bottom, 3 left; left and right are corner heights as
+seen facing the wall from inside; "at" is measured from the left corner).
+Keep any heights and ceilings already in the plan.
+
 Typical sizes: outer walls 200, inner walls 100, doors 800-900 (front door 1000), windows 1000-2000, room walls 200.
 Keep a door or window at least 100 mm from the room corners. Every room should be reachable through a door.
 

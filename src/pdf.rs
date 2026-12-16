@@ -149,20 +149,32 @@ impl Page {
             Align::Center => x - w / 2.0,
             Align::Right => x - w,
         };
-        let mut bytes = Vec::with_capacity(text.len() + 2);
-        bytes.push(b'(');
-        for c in text.chars() {
-            match win_ansi(c) {
-                b'(' => bytes.extend_from_slice(b"\\("),
-                b')' => bytes.extend_from_slice(b"\\)"),
-                b'\\' => bytes.extend_from_slice(b"\\\\"),
-                b => bytes.push(b),
-            }
-        }
-        bytes.push(b')');
         let head = format!("BT /{} {} Tf {} rg {} {} Td ", if bold { "F2" } else { "F1" }, n(size), rgb(color), n(x), n(self.y(y)));
         self.buf.extend_from_slice(head.as_bytes());
-        self.buf.extend_from_slice(&bytes);
+        self.literal(text);
+        self.buf.extend_from_slice(b" Tj ET\n");
+    }
+
+    /// A PDF string: the text in WinAnsi with its delimiters escaped.
+    fn literal(&mut self, text: &str) {
+        self.buf.push(b'(');
+        for c in text.chars() {
+            match win_ansi(c) {
+                b'(' => self.buf.extend_from_slice(b"\\("),
+                b')' => self.buf.extend_from_slice(b"\\)"),
+                b'\\' => self.buf.extend_from_slice(b"\\\\"),
+                b => self.buf.push(b),
+            }
+        }
+        self.buf.push(b')');
+    }
+
+    /// Text reading upwards, centred on `y`, with its baseline at `x`.
+    pub fn text_up(&mut self, x: f32, y: f32, size: f32, color: Color32, text: &str) {
+        let start = y + text_width(text, size, false) / 2.0;
+        let head = format!("BT /F1 {} Tf {} rg 0 1 -1 0 {} {} Tm ", n(size), rgb(color), n(x), n(self.y(start)));
+        self.buf.extend_from_slice(head.as_bytes());
+        self.literal(text);
         self.buf.extend_from_slice(b" Tj ET\n");
     }
 
@@ -220,6 +232,12 @@ impl Sink for PageSink<'_> {
         let p = self.tf(pos);
         let c = self.color(color);
         self.page.text(p.x, p.y + pt * 0.35, pt, false, c, Align::Center, text);
+    }
+    fn side_text(&mut self, pos: Pos2, size: f32, min_px: f32, color: Color32, text: &str) {
+        let pt = (size * self.scale).max(min_px * self.pt_per_px * 0.8).min(28.0);
+        let p = self.tf(pos);
+        let c = self.color(color);
+        self.page.text_up(p.x + pt * 0.35, p.y, pt, c, text);
     }
     fn px(&self) -> f32 {
         self.pt_per_px / self.scale.max(1e-9)
