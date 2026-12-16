@@ -315,7 +315,7 @@ pub fn fixture_outline(f: &Fixture) -> Vec<Pos2> {
         Shape::Rect => vec![vec2(-hx, -hy), vec2(hx, -hy), vec2(hx, hy), vec2(-hx, hy)],
         Shape::Ellipse => (0..48).map(|i| dir(i as f32 * 7.5) * 1.0).map(|v| vec2(v.x * hx, v.y * hy)).collect(),
         Shape::Rounded => {
-            let r = (hx.min(hy) * 0.35).min(200.0);
+            let r = f.corner_radius();
             let mut v = Vec::new();
             for (cx, cy, a0) in [(hx - r, hy - r, 0.0), (-hx + r, hy - r, 90.0), (-hx + r, -hy + r, 180.0), (hx - r, -hy + r, 270.0)] {
                 for i in 0..=6 {

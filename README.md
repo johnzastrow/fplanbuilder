@@ -20,6 +20,14 @@ from an editable gallery of objects with size settings.
   or a wall's whole ceiling line, to any of the other walls.
 - SVG export at 1:50; undo and redo; plans saved as `.fplan` (JSON).
 
+## Your own furniture
+**Build an item...** at the top of the gallery makes a new item: rectangle, rounded (with your own
+corner radius), oval or circle, with its height and distance off the floor, previewed from above and
+from the front. To share one, right-click it and choose **Export this item...**; the other person adds
+it with **Import**.
+
+![The item builder](docs/tutorial/images/10-build-chair.png)
+
 ## The model home
 The app opens with a furnished example: a living and dining room, a bath, and a bedroom whose ceiling
 slopes down to a low wall. Every height is filled in, so you can try each feature before drawing your own.
@@ -42,7 +50,7 @@ Shaping the bedroom's sloped ceiling, one wall at a time:
 To make the same report yourself: `fplanbuilder --report example-report.pdf`
 
 ## Tutorial
-Build a study from scratch, using each feature once, with screenshots (version 0.4.0):
+Build a study from scratch, using each feature once, with screenshots (version 0.5.0):
 [PDF](docs/tutorial/tutorial.pdf), [Markdown](docs/tutorial/tutorial.md), or
 [HTML](docs/tutorial/tutorial.html) (download it and open it in a browser). The finished plan is
 [study.fplan](docs/tutorial/study.fplan).

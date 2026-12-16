@@ -176,6 +176,9 @@ pub struct Fixture {
     /// How far off the floor it hangs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raise: Option<f32>,
+    /// Corner radius of a rounded shape; `None` for the usual one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -367,6 +370,24 @@ impl Window {
 }
 
 impl Fixture {
+    /// The corner radius used unless one is entered.
+    pub fn usual_radius(&self) -> f32 {
+        (self.size.x.min(self.size.y) / 2.0 * 0.35).min(200.0)
+    }
+    /// Never more than half the shorter side.
+    pub fn corner_radius(&self) -> f32 {
+        self.radius.unwrap_or_else(|| self.usual_radius()).clamp(0.0, (self.size.x.min(self.size.y) / 2.0).max(0.0))
+    }
+    pub fn is_circle(&self) -> bool {
+        self.shape == Shape::Ellipse && (self.size.x - self.size.y).abs() < 0.5
+    }
+    pub fn shape_label(&self) -> &'static str {
+        if self.is_circle() {
+            "Circle"
+        } else {
+            self.shape.label()
+        }
+    }
     pub fn tall(&self) -> f32 {
         self.height.unwrap_or_else(|| typical_heights(&self.name).0)
     }
@@ -586,6 +607,7 @@ impl Obj {
                 clean_text(&mut f.name, 120);
                 clean_height(&mut f.height, 10.0, 20_000.0);
                 clean_height(&mut f.raise, 0.0, 20_000.0);
+                clean_height(&mut f.radius, 0.0, 25_000.0);
             }
             Obj::Label(l) => {
                 l.pos = clean_pos(l.pos);
@@ -701,7 +723,7 @@ impl Plan {
         // Centre, width and depth on the plan, then height and height off the floor.
         let fix = |name: &str, shape: Shape, x: f32, y: f32, w: f32, d: f32, tall: f32, raise: f32| {
             let (pos, size) = (at(x, y), vec2(mm(w), mm(d)));
-            Obj::Fixture(Fixture { pos, size, angle: 0.0, shape, name: name.into(), height: Some(mm(tall)), raise: Some(mm(raise)) })
+            Obj::Fixture(Fixture { pos, size, angle: 0.0, shape, name: name.into(), height: Some(mm(tall)), raise: Some(mm(raise)), radius: None })
         };
 
         // The bedroom's right-hand wall is low; the ceiling climbs to full height 4 feet in.
@@ -802,7 +824,7 @@ impl Gallery {
         add("Window 1000", "Windows", window(1000.0, 1));
         add("Picture window 3000", "Windows", window(3000.0, 3));
         let fix = |w: f32, d: f32, shape: Shape, name: &str| {
-            Obj::Fixture(Fixture { pos: pos2(0.0, 0.0), size: vec2(w, d), angle: 0.0, shape, name: name.into(), height: None, raise: None })
+            Obj::Fixture(Fixture { pos: pos2(0.0, 0.0), size: vec2(w, d), angle: 0.0, shape, name: name.into(), height: None, raise: None, radius: None })
         };
         add("Double bed", "Furniture", fix(1600.0, 2000.0, Shape::Rect, "Bed"));
         add("Single bed", "Furniture", fix(900.0, 2000.0, Shape::Rect, "Bed"));
@@ -835,6 +857,25 @@ impl Gallery {
         serde_json::to_string_pretty(self).map_err(|e| e.to_string())
     }
 
+    /// A gallery file holding just this item, for sharing.
+    pub fn single(item: &GalleryItem) -> Gallery {
+        Gallery { format: GALLERY_FORMAT.into(), items: vec![item.clone()] }
+    }
+
+    /// Add items that are not here already. Returns how many were added and how many skipped.
+    pub fn merge(&mut self, items: Vec<GalleryItem>) -> (usize, usize) {
+        let (mut added, mut skipped) = (0, 0);
+        for item in items {
+            if self.items.iter().any(|i| i.name == item.name && i.category == item.category && i.obj == item.obj) {
+                skipped += 1;
+            } else {
+                self.items.push(item);
+                added += 1;
+            }
+        }
+        (added, skipped)
+    }
+
     /// Categories in display order: the standard ones first, then any the person added.
     pub fn categories(&self) -> Vec<String> {
         let mut out: Vec<String> = CATEGORIES.iter().map(|s| s.to_string()).collect();
@@ -862,6 +903,32 @@ pub fn category_for(o: &Obj) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_item_can_be_shared_and_is_not_added_twice() {
+        let mut item = Gallery::defaults().items.into_iter().find(|i| i.name == "Sofa").unwrap();
+        item.name = "Curved sofa".into();
+        if let Obj::Fixture(f) = &mut item.obj {
+            f.radius = Some(300.0);
+        }
+        let text = Gallery::single(&item).to_json().unwrap();
+        let shared = Gallery::from_json(&text).unwrap();
+        assert_eq!(shared.items, vec![item]);
+        let mut mine = Gallery::defaults();
+        assert_eq!(mine.merge(shared.items.clone()), (1, 0));
+        assert_eq!(mine.merge(shared.items), (0, 1));
+    }
+
+    #[test]
+    fn corner_radius_is_bounded_and_a_round_oval_is_a_circle() {
+        let Some(Obj::Fixture(mut f)) = Gallery::defaults().items.into_iter().find(|i| i.name == "Round table").map(|i| i.obj) else { panic!() };
+        assert!(f.is_circle());
+        f.shape = Shape::Rounded;
+        assert_eq!(f.corner_radius(), 175.0, "17.5% of the 1000 mm side");
+        f.radius = Some(9000.0);
+        assert_eq!(f.corner_radius(), 500.0);
+        assert!(!f.is_circle());
+    }
 
     #[test]
     fn ceiling_runs_straight_between_breakpoints() {

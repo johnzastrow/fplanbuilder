@@ -128,7 +128,7 @@ Object kinds (JSON; the "type" field picks the kind):
 - Window: {"type":"Window","pos":{"x":2000,"y":0},"width":1200,"wall":200,"angle":0,"panes":2,"double_glazed":true}
   Same placement rules as doors. Put windows on outside walls.
 - Fixture (furniture and fittings): {"type":"Fixture","pos":{"x":0,"y":0},"size":{"x":1600,"y":2000},"angle":0,"shape":"Rect","name":"Bed"}
-  "pos" is the centre. shape: "Rect", "Rounded" or "Ellipse". Keep furniture inside rooms, clear of door swings, and
+  "pos" is the centre. shape: "Rect", "Rounded" or "Ellipse" (a circle when both sizes are equal). "radius" optionally sets the corners of a "Rounded" one; keep existing ones. Keep furniture inside rooms, clear of door swings, and
   away from the middle of each room, where the room's name and area are written (put beds and sofas against walls).
 - Label: {"type":"Label","pos":{"x":0,"y":0},"text":"Note","size":300}
 

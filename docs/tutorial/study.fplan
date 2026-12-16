@@ -118,7 +118,8 @@
       "shape": "Rounded",
       "name": "Chair",
       "height": 863.5999999999999,
-      "raise": 0.0
+      "raise": 0.0,
+      "radius": 101.6
     },
     {
       "type": "Fixture",

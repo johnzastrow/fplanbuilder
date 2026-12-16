@@ -279,7 +279,7 @@ mod tests {
 
     fn plan() -> (Plan, Room) {
         let room = Room { pos: pos2(0.0, 0.0), size: vec2(4100.0, 3100.0), wall: 100.0, name: "A".into(), show_area: true, height: None, ceilings: Vec::new() };
-        let shelf = Fixture { pos: pos2(550.0, 250.0), size: vec2(1000.0, 400.0), angle: 0.0, shape: Shape::Rect, name: "Tall Shelves".into(), height: None, raise: None };
+        let shelf = Fixture { pos: pos2(550.0, 250.0), size: vec2(1000.0, 400.0), angle: 0.0, shape: Shape::Rect, name: "Tall Shelves".into(), height: None, raise: None, radius: None };
         let window = Window { pos: pos2(1050.0, 3100.0), width: 1000.0, wall: 100.0, angle: 180.0, panes: 2, double_glazed: true, sill: None, height: Some(1000.0) };
         (Plan { objects: vec![Obj::Room(room.clone()), Obj::Fixture(shelf), Obj::Window(window)], ..Default::default() }, room)
     }

@@ -3,7 +3,7 @@
 
 use crate::draw::{self, Palette, Show};
 use crate::elevation;
-use crate::model::{seg_dist, DoorStyle, Obj, Plan, Room, Shape};
+use crate::model::{seg_dist, DoorStyle, Obj, Plan, Room};
 use crate::pdf::{self, Align, Page, PageSink};
 use crate::sheet;
 use crate::units::Units;
@@ -588,11 +588,7 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
         let mut rows = Vec::new();
         for x in &plan.objects {
             if let Obj::Fixture(f) = x {
-                let shape = match f.shape {
-                    Shape::Rect => "Rectangle",
-                    Shape::Rounded => "Rounded",
-                    Shape::Ellipse => "Oval",
-                };
+                let shape = f.shape_label();
                 let foot = x.bounds();
                 let home = rooms.iter().find(|r| Rect::from_min_size(r.pos, r.size).contains(f.pos));
                 let (left, top) = home.map_or(("-".to_string(), "-".to_string()), |r| {

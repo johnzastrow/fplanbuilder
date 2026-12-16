@@ -1,15 +1,15 @@
 ---
 title: "Floor Plan Builder Tutorial"
-subtitle: "Building a study, using each feature once. For version 0.4.0."
+subtitle: "Building a study, using each feature once. For version 0.5.0."
 lang: en
 ---
 
 ## Before you start: which version do you have?
 
-This tutorial is for **Floor Plan Builder 0.4.0**. You can find your version in the app in three places:
+This tutorial is for **Floor Plan Builder 0.5.0**. You can find your version in the app in three places:
 
-- the **title bar** of the window: "Floor Plan Builder 0.4.0 - ..."
-- the **status bar** along the bottom: "Version 0.4.0"
+- the **title bar** of the window: "Floor Plan Builder 0.5.0 - ..."
+- the **status bar** along the bottom: "Version 0.5.0"
 - the top of the **Help** window (press **Help** in the toolbar, as below)
 
 It is also printed at the foot of every PDF report, and `fplanbuilder --version` prints it in a terminal.
@@ -96,13 +96,11 @@ Place each piece from the gallery, press **Esc**, then select it and set its nam
 | Piece | Start from | Width x depth | Height |
 |---|---|---|---|
 | Desk | Table | 5' x 2' 4" | 2' 6" |
-| Chair | **New item** (below) | 1' 6" x 1' 6" | 2' 10" |
+| Chair | **Build an item...** (next section) | 1' 6" x 1' 6" | 2' 10" |
 | Daybed | Single bed | 3' x 6' 3" | 1' 8" |
 | Bookcase | Table | 3' x 1', then press **R** | 6' |
 | Closet shelves | **Duplicate** the bookcase | 2' 6" x 1' 2" | 4' |
 
-- **New item** (below the gallery) makes a piece from scratch: name it Chair, set its sizes, press
-  **Save to gallery**, then place it like any other.
 - **Turn** (or **R**) rotates a quarter turn. **Duplicate** (or **Ctrl+D**) copies the selection.
 - Drag each piece into place, using the picture as a guide. The **arrow keys** nudge it one grid step.
 - Drag the blue square on a piece to resize it.
@@ -117,22 +115,41 @@ Place each piece from the gallery, press **Esc**, then select it and set its nam
 In the gallery under **Notes**, click **Text label** and place it. Set **Text** to "Reading corner" and
 **Text height** to 5".
 
-## Keep your own gallery items
+## Build your own items
 
-![Saving the daybed to the gallery.](images/10-gallery-item.png)
+![Building the chair: rounded, with its own corner radius.](images/10-build-chair.png)
 
-Select the daybed and press **Add selected**. Give it a name and group, then **Save to gallery**.
+Press **Build an item...** at the top of the gallery. Make the chair:
 
-![Searching the gallery for "door".](images/11-search.png)
+1. **Name** Chair, **Group** Furniture, **Kind** Furniture, and **Name on plan** Chair.
+2. **Shape** Rounded, **Width** and **Depth** 1' 6", **Corner radius** 4".
+3. **Height** 2' 10", **Off the floor** 0.
+
+The pictures on the right show it from above and from the front as you type. Press
+**Save and add another**: the chair is saved, and the window stays open for the next item.
+
+![A round side table: choose Circle and give one diameter.](images/11-build-circle.png)
+
+Change both names to Side table, choose **Shape > Circle**, set **Diameter** 1' 6" and **Height** 2', then
+press **Save to gallery**. Now click the chair in the gallery and place it at the desk.
+
+- **Add selected** saves a piece already on the plan, with its sizes, as a gallery item.
+- **Export...** in this window saves just this item to a file, to share it.
+- Walls, rooms, doors, windows and text labels can be built too: change **Kind**.
+
+## Find, share and tidy the gallery
+
+![Searching the gallery for "door".](images/12-search.png)
 
 - Type in **Search the gallery** to filter it.
-- **Right-click** a gallery item to edit its sizes and name, duplicate it or remove it.
-- **Export** saves your gallery to a file to share; **Import** adds the items from such a file.
+- **Right-click** a gallery item to edit, duplicate, remove or **export** that one item.
+- **Export** below the gallery saves the whole gallery. **Import** adds the items from either kind of
+  file, and skips any you already have.
 - **Reset** returns to the standard gallery. It removes your own items, so export them first.
 
 ## The ceiling: start flat
 
-![The top wall seen face on. The ceiling is flat at 8 feet.](images/12-walls-flat.png)
+![The top wall seen face on. The ceiling is flat at 8 feet.](images/14-walls-flat.png)
 
 Select the room. **Ceiling height** in Properties sets the flat height (8'). Then press
 **Walls and ceiling...**. Each tab shows one wall as you see it when you stand facing it, with its
@@ -140,7 +157,7 @@ openings and the furniture within 12 inches of it.
 
 ## Slope the ceiling
 
-![The top wall with its right corner at 5 feet and a breakpoint at 9 feet.](images/13-walls-slope.png)
+![The top wall with its right corner at 5 feet and a breakpoint at 9 feet.](images/15-walls-slope.png)
 
 1. On the **Top wall** tab, drag the **right corner** point down to 5' (or type 5' in its Height box).
 2. Press **Add breakpoint**. In its row set **From left corner** to 9' and **Height** to 8'.
@@ -155,7 +172,7 @@ A **breakpoint** is where the ceiling changes direction. The points are joined w
 
 ## Mirror it to the opposite wall
 
-![The bottom wall after mirroring.](images/14-walls-mirrored.png)
+![The bottom wall after mirroring.](images/16-walls-mirrored.png)
 
 Stay on the **Top wall** tab. Under **Mirror to**, leave **Bottom (opposite)** ticked and press
 **Mirror the whole line**. Then open the **Bottom wall** tab to see it. The slope is on the left there,
@@ -174,7 +191,7 @@ Close the window when you are done.
 
 ## Ask the plan assistant
 
-![A request typed into the assistant.](images/15-assistant.png)
+![A request typed into the assistant.](images/17-assistant.png)
 
 Press **Assistant**, type a request such as "Add a small rug in front of the daybed" and press **Send**.
 The answer is added to the plan; **Ctrl+Z** takes it back. It needs Claude Code installed on your
@@ -189,11 +206,11 @@ stay on your computer. Everything else in this tutorial works offline.
 - **Export SVG** saves a 1:50 drawing of the plan for printing or other drawing programs.
 
 The finished study from this tutorial, `study.fplan`, is attached to the
-[v0.4.0 release](https://github.com/johnzastrow/fplanbuilder/releases/tag/v0.4.0).
+[v0.5.0 release](https://github.com/johnzastrow/fplanbuilder/releases/tag/v0.5.0).
 
 ## Make the PDF report
 
-![The report options.](images/16-report.png)
+![The report options.](images/18-report.png)
 
 Press **Report (PDF)**. Choose a title, **Paper**, **Landscape**, **Units** and **Black and white**;
 which **pages** to include; which **rooms** to zoom into; and what to **show in the pictures**. Then press
@@ -201,9 +218,9 @@ which **pages** to include; which **rooms** to zoom into; and what to **show in 
 
 ## Read the report
 
-![The room page: sizes, positions and open floor.](images/17-report-room.png)
+![The room page: sizes, positions and open floor.](images/19-report-room.png)
 
-![A wall page, with the slope on the top and bottom walls.](images/18-report-walls.png)
+![A wall page, with the slope on the top and bottom walls.](images/20-report-walls.png)
 
 The report has a summary with the whole plan, a page for each room, the walls seen face on, and lists
 of every object. Measurements are taken inside the walls.
@@ -230,4 +247,4 @@ of every object. Measurements are taken inside the walls.
 | `fplanbuilder --units m --report study.pdf study.fplan` | The same, in chosen units (mm, cm, m, in, ft-in) |
 | `fplanbuilder --ask "a 3 x 4 m bedroom" --out room.fplan` | Have the assistant draw a plan |
 
-*Figures show Floor Plan Builder 0.4.0 on Windows.*
+*Figures show Floor Plan Builder 0.5.0 on Windows.*

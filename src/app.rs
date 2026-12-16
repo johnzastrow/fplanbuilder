@@ -1,5 +1,6 @@
 //! The editor window: toolbar, gallery, canvas, properties and status bar.
 
+use crate::builder;
 use crate::chat::{self, Backend, Message, Outcome, Who};
 use crate::draw::{self, Palette, PainterSink, Show};
 use crate::report::{self as rpt, ReportOptions};
@@ -1013,6 +1014,10 @@ impl App {
         ui.label(egui::RichText::new("Click an item, then click on the plan. Right-click an item to edit it.").color(tok::TEXT_DIM).small());
         ui.add(egui::TextEdit::singleline(&mut self.gallery_filter).hint_text("Search the gallery"));
         ui.add_space(4.0);
+        if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Build an item...")).on_hover_text("Make a new gallery item with your own shape and sizes").clicked() {
+            self.gallery_edit = Some((None, new_item()));
+        }
+        ui.add_space(4.0);
         let filter = self.gallery_filter.to_lowercase();
         let pal = Palette::screen();
         let active_name = match &self.tool {
@@ -1079,6 +1084,10 @@ impl App {
                                     action = Some((i, "dup"));
                                     ui.close_menu();
                                 }
+                                if ui.button("Export this item...").clicked() {
+                                    action = Some((i, "export"));
+                                    ui.close_menu();
+                                }
                                 if ui.button("Remove from gallery").clicked() {
                                     action = Some((i, "del"));
                                     ui.close_menu();
@@ -1096,6 +1105,7 @@ impl App {
         if let Some((i, what)) = action {
             match what {
                 "edit" => self.gallery_edit = Some((Some(i), self.gallery.items[i].clone())),
+                "export" => self.export_item(&self.gallery.items[i].clone()),
                 "dup" => {
                     let mut it = self.gallery.items[i].clone();
                     it.name = format!("{} copy", it.name);
@@ -1128,18 +1138,16 @@ impl App {
                     self.gallery_edit = Some((None, item));
                 }
             }
-            if ui.button("New item").on_hover_text("Make a new gallery item from scratch").clicked() {
-                let obj = Obj::Fixture(crate::model::Fixture { pos: Pos2::ZERO, size: vec2(1000.0, 600.0), angle: 0.0, shape: Shape::Rect, name: "Item".into(), height: None, raise: None });
-                self.gallery_edit = Some((None, GalleryItem { name: "New item".into(), category: "Furniture".into(), obj }));
-            }
             if ui.button("Import").on_hover_text("Add items from a gallery file").clicked() {
                 if let Some(p) = rfd::FileDialog::new().add_filter("Gallery", &["json"]).pick_file() {
                     match read_limited(&p).and_then(|t| Gallery::from_json(&t)) {
                         Ok(g) => {
-                            let n = g.items.len();
-                            self.gallery.items.extend(g.items);
+                            let (added, skipped) = self.gallery.merge(g.items);
                             self.save_gallery();
-                            self.status = format!("Imported {n} gallery items.");
+                            self.status = format!("Imported {added} gallery items.");
+                            if skipped > 0 {
+                                self.status += &format!(" {skipped} were in the gallery already.");
+                            }
                         }
                         Err(e) => self.status = e,
                     }
@@ -1327,17 +1335,34 @@ impl App {
         });
     }
 
+    /// Save one gallery item to its own file, which Import reads.
+    fn export_item(&mut self, item: &GalleryItem) {
+        let file = format!("{}.gallery.json", file_stem(&item.name));
+        let Some(p) = rfd::FileDialog::new().add_filter("Gallery", &["json"]).set_file_name(file).save_file() else {
+            return;
+        };
+        match Gallery::single(item).to_json().and_then(|t| std::fs::write(&p, t).map_err(|e| e.to_string())) {
+            Ok(()) => self.status = format!("Exported \"{}\" to {}.", item.name, p.display()),
+            Err(e) => self.status = format!("Could not export the item: {e}"),
+        }
+    }
+
     fn gallery_editor(&mut self, ctx: &Context) {
         let Some((idx, mut item)) = self.gallery_edit.take() else { return };
         let mut open = true;
         let mut done: Option<bool> = None;
+        let mut another = false;
+        let mut export = false;
         let cats = self.gallery.categories();
-        egui::Window::new(if idx.is_some() { "Edit gallery item" } else { "New gallery item" })
+        egui::Window::new(if idx.is_some() { "Edit gallery item" } else { "Build an item" })
+            .id(egui::Id::new("item_builder"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(320.0)
             .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                ui.set_width(300.0);
                 egui::Grid::new("gal_meta").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
                     ui.label("Name");
                     ui.text_edit_singleline(&mut item.name);
@@ -1366,21 +1391,33 @@ impl App {
                 });
                 ui.separator();
                 edit_obj(ui, &mut item.obj, "gal", self.plan.units);
+                });
+                // A gap, not a separator: in a row a separator takes all the height there is.
+                ui.add_space(12.0);
+                builder::preview(ui, &item.obj, self.plan.units);
+                });
                 ui.separator();
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 110.0), Sense::hover());
-                let p = ui.painter_at(r);
-                p.rect_filled(r, 3.0, Palette::screen().bg);
-                draw::thumbnail(&p, r, &item.obj, &Palette::screen());
-                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if ui.button("Save to gallery").clicked() {
                         done = Some(true);
+                    }
+                    if ui.button("Save and add another").on_hover_text("Save this one and start the next with the same settings").clicked() {
+                        done = Some(true);
+                        another = true;
+                    }
+                    if ui.button("Export...").on_hover_text("Save just this item to a file to share").clicked() {
+                        export = true;
                     }
                     if ui.button("Cancel").clicked() {
                         done = Some(false);
                     }
                 });
             });
+        if export {
+            let mut shared = item.clone();
+            shared.obj.sanitize();
+            self.export_item(&shared);
+        }
         match (done, open) {
             (Some(true), _) => {
                 item.obj.sanitize();
@@ -1391,12 +1428,14 @@ impl App {
                     item.category = category_for(&item.obj).into();
                 }
                 let name = item.name.clone();
+                let next = another.then(|| (None, item.clone()));
                 match idx {
                     Some(i) if i < self.gallery.items.len() => self.gallery.items[i] = item,
                     _ => self.gallery.items.push(item),
                 }
                 self.save_gallery();
                 self.status = format!("Saved \"{name}\" in the gallery.");
+                self.gallery_edit = next;
             }
             (Some(false), _) | (None, false) => {}
             (None, true) => self.gallery_edit = Some((idx, item)),
@@ -1879,6 +1918,23 @@ impl App {
     }
 }
 
+/// The item the builder starts with.
+fn new_item() -> GalleryItem {
+    let obj = Obj::Fixture(crate::model::Fixture { pos: Pos2::ZERO, size: vec2(1000.0, 600.0), angle: 0.0, shape: Shape::Rect, name: "Item".into(), height: None, raise: None, radius: None });
+    GalleryItem { name: "New item".into(), category: "Furniture".into(), obj }
+}
+
+/// A file name made from an item's name: letters, digits, spaces, hyphens and underscores only.
+fn file_stem(name: &str) -> String {
+    let clean: String = name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).take(60).collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
+        "item".into()
+    } else {
+        clean.into()
+    }
+}
+
 fn truncate(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
         s.to_string()
@@ -1929,7 +1985,7 @@ fn height_row(ui: &mut egui::Ui, u: Units, label: &str, v: &mut Option<f32>, typ
         }
         if v.is_none() {
             ui.label(egui::RichText::new("typical").small().color(tok::TEXT_DIM));
-        } else if ui.small_button("Reset").on_hover_text("Go back to the typical height").clicked() {
+        } else if ui.small_button("Reset").on_hover_text("Go back to the typical value").clicked() {
             *v = None;
             changed = true;
         }
@@ -2041,18 +2097,43 @@ fn edit_obj(ui: &mut egui::Ui, o: &mut Obj, id: &str, u: Units) -> bool {
             c |= mm(ui, u, "End Y", &mut w.b.y, -1e7, 1e7);
         }
         Obj::Fixture(f) => {
-            ui.label("Name");
+            // The builder has the gallery's own name field above this one.
+            ui.label(if id == "gal" { "Name on plan" } else { "Name" });
             c |= ui.text_edit_singleline(&mut f.name).changed();
             ui.end_row();
             ui.label("Shape");
-            egui::ComboBox::from_id_salt(format!("shape_{id}")).selected_text(f.shape.label()).show_ui(ui, |ui| {
+            let circle = f.is_circle();
+            egui::ComboBox::from_id_salt(format!("shape_{id}")).selected_text(f.shape_label()).show_ui(ui, |ui| {
                 for s in Shape::ALL {
-                    c |= ui.selectable_value(&mut f.shape, s, s.label()).changed();
+                    if ui.selectable_label(f.shape == s && !circle, s.label()).clicked() {
+                        f.shape = s;
+                        // An oval with equal sides would still be a circle.
+                        if circle && s == Shape::Ellipse {
+                            f.size.y = f.size.x * 0.6;
+                        }
+                        c = true;
+                    }
+                }
+                if ui.selectable_label(circle, "Circle").clicked() {
+                    f.shape = Shape::Ellipse;
+                    f.size = Vec2::splat(f.size.x.min(f.size.y));
+                    c = true;
                 }
             });
             ui.end_row();
-            c |= mm(ui, u, "Width", &mut f.size.x, 50.0, 50_000.0);
-            c |= mm(ui, u, "Depth", &mut f.size.y, 50.0, 50_000.0);
+            if f.is_circle() {
+                if mm(ui, u, "Diameter", &mut f.size.x, 50.0, 50_000.0) {
+                    f.size.y = f.size.x;
+                    c = true;
+                }
+            } else {
+                c |= mm(ui, u, "Width", &mut f.size.x, 50.0, 50_000.0);
+                c |= mm(ui, u, "Depth", &mut f.size.y, 50.0, 50_000.0);
+            }
+            if f.shape == Shape::Rounded {
+                let usual = f.usual_radius();
+                c |= height_row(ui, u, "Corner radius", &mut f.radius, usual);
+            }
             let (tall, raise) = crate::model::typical_heights(&f.name);
             c |= height_row(ui, u, "Height", &mut f.height, tall);
             c |= height_row(ui, u, "Off the floor", &mut f.raise, raise);
