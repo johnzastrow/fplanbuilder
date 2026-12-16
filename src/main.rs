@@ -1,6 +1,9 @@
 //! Floor Plan Builder: a simple floor plan editor with walls, rooms, doors, windows and an
 //! editable gallery of drop-in objects with size parameters.
 
+// Windows release builds are windowed programs, so opening the app shows no console window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod chat;
 mod draw;
@@ -11,7 +14,25 @@ mod units;
 
 use std::path::PathBuf;
 
+/// A windowed program has no console of its own. When started from a terminal, borrow that one
+/// so the command-line options can still print. Redirected output is left as it is.
+#[cfg(windows)]
+fn attach_parent_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: takes a plain integer and only returns failure when there is no parent console.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
 fn main() -> eframe::Result<()> {
+    #[cfg(windows)]
+    attach_parent_console();
+
     let mut shot: Option<PathBuf> = None;
     let mut file: Option<PathBuf> = None;
     let mut ask: Option<String> = None;

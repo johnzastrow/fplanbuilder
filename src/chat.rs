@@ -212,7 +212,15 @@ fn read_capped(mut r: impl Read) -> String {
 /// and it runs in the temporary folder so it has no project files around it.
 fn ask_claude_code(prompt: &str) -> Result<String, String> {
     let exe = find_claude().ok_or("Claude Code was not found on this computer.")?;
-    let mut child = Command::new(exe)
+    let mut command = Command::new(exe);
+    // Without this, Windows opens a console window for Claude Code while it works.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
         .arg("-p")
         .arg("Follow the instructions on standard input. Reply with only the JSON object.")
         .arg("--output-format")

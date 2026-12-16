@@ -2,3 +2,4 @@
 /shots
 *.fplan.bak
 .DS_Store
+/fplanbuilder-windows-x86_64-setup.exe

@@ -54,10 +54,24 @@ jobs:
           New-Item -ItemType Directory -Force dist/fplanbuilder-${{ matrix.name }} | Out-Null
           Copy-Item target/release/${{ matrix.exe }}, README.md dist/fplanbuilder-${{ matrix.name }}/
           Compress-Archive -Path dist/fplanbuilder-${{ matrix.name }} -DestinationPath fplanbuilder-${{ matrix.name }}.zip
+      - name: Setup program (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Inno Setup is fetched from its own release and checked against a fixed hash.
+          $inno = Join-Path $env:RUNNER_TEMP innosetup.exe
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe -OutFile $inno
+          $want = '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732'
+          if ((Get-FileHash $inno -Algorithm SHA256).Hash -ne $want) { throw 'Inno Setup download does not match its expected hash' }
+          $dir = Join-Path $env:RUNNER_TEMP inno
+          Start-Process $inno -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$dir" -Wait
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          & (Join-Path $dir ISCC.exe) "/DAppVersion=$version" installer/fplanbuilder.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: fplanbuilder-${{ matrix.name }}
-          path: fplanbuilder-${{ matrix.name }}.*
+          path: fplanbuilder-${{ matrix.name }}*
           if-no-files-found: error
 
   release:

@@ -15,9 +15,14 @@ from an editable gallery of objects with size settings.
 - SVG export at 1:50; undo and redo; plans saved as `.fplan` (JSON).
 
 ## Download
-Get the file for your system from the Releases page, unpack it and run `fplanbuilder`
-(`fplanbuilder.exe` on Windows). The programs are not code-signed, so Windows SmartScreen and macOS
-Gatekeeper may warn the first time.
+**Windows:** get `fplanbuilder-windows-x86_64-setup.exe` from the Releases page and run it. It installs
+for your user only (no administrator needed) and adds Floor Plan Builder to the Start menu. Remove it
+from Settings > Apps. To run without installing, use the `.zip` instead.
+
+**Linux and macOS:** get the file for your system from the Releases page, unpack it and run
+`fplanbuilder`.
+
+The programs are not code-signed, so Windows SmartScreen and macOS Gatekeeper may warn the first time.
 
 ## Command line
 - `fplanbuilder plan.fplan` opens a plan.
@@ -25,6 +30,12 @@ Gatekeeper may warn the first time.
 - `fplanbuilder --ask "a 10 x 8 m flat with two bedrooms" --out plan.fplan` asks the assistant without the window.
 - `fplanbuilder --screenshot shot.png` saves a picture of the window and exits.
 
+On Windows, PowerShell and Command Prompt do not wait for a windowed program. To wait for it in a
+script, use `Start-Process -Wait` (PowerShell) or `start /wait` (Command Prompt).
+
 ## Building
 Install Rust (https://rustup.rs), then `cargo build --release`. On Linux, first install
 `libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev`.
+
+To build the Windows setup program, install Inno Setup 6, then run
+`ISCC /DAppVersion=<version> installer\fplanbuilder.iss`.
