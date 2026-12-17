@@ -6,9 +6,13 @@
 //!
 //! The AI's reply is untrusted data: it is only ever parsed as plan objects (typed JSON), every
 //! value is clamped by `Obj::sanitize`, and sizes are capped. Nothing in it is executed.
+//!
+//! The request is partly untrusted too: names and notes in it may come from someone else's plan or
+//! gallery. So Claude Code is started without any tools or MCP servers, and can only answer.
 
 use crate::model::{Gallery, Obj, Plan};
 use serde::Deserialize;
+use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -53,14 +57,44 @@ pub struct Message {
 }
 
 /// What the AI sends back.
-#[derive(Deserialize)]
 pub struct Reply {
-    #[serde(default)]
     pub message: String,
-    #[serde(default)]
     pub mode: String,
-    #[serde(default)]
     pub objects: Vec<Obj>,
+    /// How many objects could not be understood and were left out.
+    pub unreadable: usize,
+}
+
+/// The same, before each object has been looked at.
+#[derive(Deserialize)]
+struct RawReply {
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    objects: Vec<Value>,
+}
+
+/// Read one object from the AI, filling in the usual value for a minor setting it left out.
+/// Places and sizes are never guessed.
+fn read_object(mut v: Value) -> Option<Obj> {
+    let usual = match v.get("type")?.as_str()? {
+        "Room" => json!({"wall": 200, "name": "", "show_area": true}),
+        "Wall" => json!({"thickness": 100}),
+        "Door" => json!({"wall": 200, "angle": 0, "style": "Single", "hinge_right": false, "swing_out": false, "sweep": 90}),
+        "Window" => json!({"wall": 200, "angle": 0, "panes": 2, "double_glazed": true}),
+        "Fixture" => json!({"angle": 0, "shape": "Rect", "name": ""}),
+        "Label" => json!({"size": 300}),
+        _ => return None,
+    };
+    let fields = v.as_object_mut()?;
+    for (key, value) in usual.as_object()? {
+        fields.entry(key.as_str()).or_insert_with(|| value.clone());
+    }
+    let mut o: Obj = serde_json::from_value(v).ok()?;
+    o.sanitize();
+    Some(o)
 }
 
 pub type Outcome = Result<(Reply, &'static str), String>;
@@ -182,16 +216,17 @@ pub fn parse_reply(text: &str) -> Result<Reply, String> {
     if end <= start {
         return Err("The AI did not send back a plan.".into());
     }
-    let mut r: Reply =
+    let r: RawReply =
         serde_json::from_str(&text[start..=end]).map_err(|e| format!("The AI's answer was not a plan this app can read ({e})."))?;
     if r.objects.len() > MAX_AI_OBJECTS {
         return Err("The AI sent back too many objects.".into());
     }
-    for o in &mut r.objects {
-        o.sanitize();
+    let sent = r.objects.len();
+    let objects: Vec<Obj> = r.objects.into_iter().filter_map(read_object).collect();
+    if sent > 0 && objects.is_empty() {
+        return Err("The AI's answer had no objects this app can read. Try asking again.".into());
     }
-    r.message = r.message.chars().take(2000).collect();
-    Ok(r)
+    Ok(Reply { message: r.message.chars().take(2000).collect(), mode: r.mode, unreadable: sent - objects.len(), objects })
 }
 
 /// Run the request on a background thread; the answer arrives on the returned channel.
@@ -214,6 +249,19 @@ fn read_capped(mut r: impl Read) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
+/// How Claude Code is started: print mode, with no built-in tools, no MCP servers and nothing kept
+/// afterwards. Text hidden in a plan then has nothing to act with.
+const CLAUDE_ARGS: [&str; 8] = [
+    "-p",
+    "Follow the instructions on standard input. Reply with only the JSON object.",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--output-format",
+    "text",
+];
+
 /// Ask Claude Code in print mode. The prompt goes in on standard input (never through a shell),
 /// and it runs in the temporary folder so it has no project files around it.
 fn ask_claude_code(prompt: &str) -> Result<String, String> {
@@ -227,10 +275,7 @@ fn ask_claude_code(prompt: &str) -> Result<String, String> {
         command.creation_flags(CREATE_NO_WINDOW);
     }
     let mut child = command
-        .arg("-p")
-        .arg("Follow the instructions on standard input. Reply with only the JSON object.")
-        .arg("--output-format")
-        .arg("text")
+        .args(CLAUDE_ARGS)
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -263,6 +308,9 @@ fn ask_claude_code(prompt: &str) -> Result<String, String> {
     if !status.success() {
         let detail: String = if stderr.trim().is_empty() { stdout.clone() } else { stderr };
         let detail: String = detail.trim().chars().take(400).collect();
+        if detail.contains("unknown option") {
+            return Err(format!("This app needs a newer Claude Code: run `claude update`, then try again. ({detail})"));
+        }
         return Err(format!("Claude Code could not answer: {detail}"));
     }
     Ok(stdout)
@@ -272,7 +320,7 @@ fn ask_claude_code(prompt: &str) -> Result<String, String> {
 fn ask_api(prompt: &str) -> Result<String, String> {
     let key = std::env::var("ANTHROPIC_API_KEY").map_err(|_| "No API key found (ANTHROPIC_API_KEY).")?;
     let model = std::env::var("FPLAN_MODEL").ok().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| DEFAULT_MODEL.into());
-    let body = serde_json::json!({
+    let body = json!({
         "model": model,
         "max_tokens": 16000,
         "messages": [{"role": "user", "content": prompt}],
@@ -293,7 +341,15 @@ fn ask_api(prompt: &str) -> Result<String, String> {
         Err(e) => return Err(format!("Could not reach the Anthropic API: {e}")),
     };
     let text = read_capped(resp.into_reader());
-    let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| "The Anthropic API sent an unreadable answer.")?;
+    let v: Value = serde_json::from_str(&text).map_err(|_| "The Anthropic API sent an unreadable answer.")?;
+    api_text(&v)
+}
+
+/// The words in an answer from the Messages API, if it is complete.
+fn api_text(v: &Value) -> Result<String, String> {
+    if v.get("stop_reason").and_then(|s| s.as_str()) == Some("max_tokens") {
+        return Err("The plan was too long for one answer and was cut off. Ask for something smaller, or for a few rooms at a time.".into());
+    }
     let mut out = String::new();
     if let Some(parts) = v.get("content").and_then(|c| c.as_array()) {
         for p in parts {
@@ -322,6 +378,32 @@ mod tests {
         } else {
             panic!("expected a room");
         }
+    }
+
+    #[test]
+    fn small_omissions_are_filled_in_and_unreadable_objects_left_out() {
+        let text = r#"{"mode":"replace","objects":[
+            {"type":"Window","pos":{"x":2000,"y":0},"width":1200},
+            {"type":"Room","pos":{"x":0,"y":0}},
+            {"type":"Spaceship"}, 7]}"#;
+        let r = parse_reply(text).expect("parses");
+        assert_eq!((r.objects.len(), r.unreadable), (1, 3), "a room with no size is not guessed at");
+        assert!(matches!(&r.objects[0], Obj::Window(w) if w.width == 1200.0 && w.double_glazed && w.panes == 2));
+        assert!(parse_reply(r#"{"mode":"replace","objects":[{"type":"Spaceship"}]}"#).is_err(), "must not clear the plan");
+    }
+
+    #[test]
+    fn an_answer_cut_off_at_the_limit_says_so() {
+        let cut = json!({"stop_reason": "max_tokens", "content": [{"type": "text", "text": "{\"objects\":["}]});
+        assert!(api_text(&cut).is_err_and(|e| e.contains("too long")));
+        let whole = json!({"stop_reason": "end_turn", "content": [{"type": "text", "text": "{}"}]});
+        assert_eq!(api_text(&whole).as_deref(), Ok("{}"));
+    }
+
+    #[test]
+    fn claude_code_is_given_nothing_to_act_with() {
+        assert!(CLAUDE_ARGS.windows(2).any(|a| a == ["--tools", ""]));
+        assert!(CLAUDE_ARGS.contains(&"--strict-mcp-config"));
     }
 
     #[test]

@@ -9,6 +9,7 @@ mod builder;
 mod chat;
 mod draw;
 mod elevation;
+mod files;
 mod model;
 mod pdf;
 mod report;
@@ -76,7 +77,7 @@ fn main() -> eframe::Result<()> {
     if let Some(pdf_path) = report_out {
         // `--report out.pdf [plan.fplan] [--units ft-in]`: write the PDF report without the window.
         let mut plan = match &file {
-            Some(p) => match std::fs::read_to_string(p).map_err(|e| e.to_string()).and_then(|t| model::Plan::from_json(&t)) {
+            Some(p) => match files::read_limited(p).and_then(|t| model::Plan::from_json(&t)) {
                 Ok(p) => p,
                 Err(e) => {
                     eprintln!("{e}");
@@ -96,7 +97,7 @@ fn main() -> eframe::Result<()> {
         let name = file.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Sample plan".into());
         let date = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         let bytes = report::build(&plan, &opts, &name, &date);
-        if let Err(e) = std::fs::write(&pdf_path, bytes) {
+        if let Err(e) = files::write_safely(&pdf_path, bytes) {
             eprintln!("Could not save {}: {e}", pdf_path.display());
             std::process::exit(1);
         }
@@ -150,7 +151,7 @@ fn ask_headless(request: &str, input: Option<&std::path::Path>, out: Option<&std
     let out = out.ok_or("Give --out <file.fplan> to say where to save the plan.")?;
     let mut plan = match input {
         Some(p) => {
-            let text = std::fs::read_to_string(p).map_err(|e| format!("Could not read {}: {e}", p.display()))?;
+            let text = files::read_limited(p).map_err(|e| format!("{}: {e}", p.display()))?;
             model::Plan::from_json(&text)?
         }
         None => model::Plan::default(),
@@ -163,7 +164,8 @@ fn ask_headless(request: &str, input: Option<&std::path::Path>, out: Option<&std
         plan.objects.clear();
     }
     let n = reply.objects.len();
+    let left_out = if reply.unreadable > 0 { format!("; {} more could not be read and were left out", reply.unreadable) } else { String::new() };
     plan.objects.extend(reply.objects);
-    std::fs::write(out, plan.to_json()?).map_err(|e| format!("Could not save {}: {e}", out.display()))?;
-    Ok(format!("{} ({n} objects from {via}, saved to {})", reply.message, out.display()))
+    files::write_safely(out, plan.to_json()?).map_err(|e| format!("Could not save {}: {e}", out.display()))?;
+    Ok(format!("{} ({n} objects from {via}{left_out}, saved to {})", reply.message, out.display()))
 }

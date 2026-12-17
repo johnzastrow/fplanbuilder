@@ -354,6 +354,18 @@ impl Room {
         }
     }
 
+    /// Put breakpoints in order from the left corner and drop any past the end of their wall, so
+    /// they match `profile` one for one.
+    pub fn settle_breaks(&mut self) {
+        for side in 0..4 {
+            let len = self.wall_length(side);
+            for c in self.ceilings.iter_mut().filter(|c| usize::from(c.wall) == side) {
+                c.breaks.retain(|b| b.at > 0.0 && b.at < len);
+                c.breaks.sort_by(|a, b| a.at.total_cmp(&b.at));
+            }
+        }
+    }
+
     /// The lowest ceiling along a stretch of wall, from `u0` to `u1` from its left corner.
     pub fn headroom(&self, side: usize, u0: f32, u1: f32) -> f32 {
         lowest_between(&self.profile(side), u0, u1)
@@ -464,6 +476,10 @@ impl Obj {
                 let c = r.pos + r.size * 0.5;
                 r.size = vec2(r.size.y, r.size.x);
                 r.pos = c - r.size * 0.5;
+                // Each wall takes its ceiling along: the top wall becomes the right one, and so on.
+                for w in &mut r.ceilings {
+                    w.wall = (w.wall + 1) % 4;
+                }
             }
             Obj::Door(d) => d.angle = (d.angle + 90.0).rem_euclid(360.0),
             Obj::Window(w) => w.angle = (w.angle + 90.0).rem_euclid(360.0),
@@ -651,6 +667,8 @@ pub struct PlanFile {
 }
 
 pub const FILE_FORMAT: &str = "fplanbuilder-plan";
+/// Raise this when a plan file changes in a way that older versions of the app would lose.
+pub const FILE_VERSION: u32 = 1;
 pub const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_OBJECTS: usize = 200_000;
 
@@ -678,11 +696,20 @@ impl Plan {
     }
 
     pub fn to_json(&self) -> Result<String, String> {
-        let f = PlanFile { format: FILE_FORMAT.into(), version: 1, units: self.units, objects: self.objects.clone() };
+        let f = PlanFile { format: FILE_FORMAT.into(), version: FILE_VERSION, units: self.units, objects: self.objects.clone() };
         serde_json::to_string_pretty(&f).map_err(|e| e.to_string())
     }
 
     pub fn from_json(text: &str) -> Result<Plan, String> {
+        // Looked at first, because a newer file may not even read as one of ours.
+        #[derive(Deserialize)]
+        struct Head {
+            format: String,
+            version: u64,
+        }
+        if serde_json::from_str::<Head>(text).is_ok_and(|h| h.format == FILE_FORMAT && h.version > u64::from(FILE_VERSION)) {
+            return Err("This plan was made by a newer version of Floor Plan Builder. Update the app to open it.".into());
+        }
         let f: PlanFile = serde_json::from_str(text).map_err(|e| format!("Not a floor plan file: {e}"))?;
         if f.format != FILE_FORMAT {
             return Err("This file is not a floor plan made by this app.".into());
@@ -945,6 +972,30 @@ mod tests {
         assert_eq!(room.headroom(0, 500.0, 2000.0), 1800.0);
         assert_eq!(room.headroom(0, 1500.0, 2000.0), 2400.0);
         assert_eq!(room.profile(2), vec![(0.0, 2400.0), (4000.0, 2400.0)]);
+    }
+
+    #[test]
+    fn turning_a_room_takes_its_ceiling_along() {
+        let Some(mut o) = Plan::sample().objects.into_iter().find(|o| matches!(o, Obj::Room(r) if !r.ceilings.is_empty())) else { panic!("a sloped room") };
+        if let Obj::Room(r) = &mut o {
+            r.size.x += 1000.0;
+        }
+        let walls = |o: &Obj| -> Vec<_> { if let Obj::Room(r) = o { (0..4).map(|s| r.profile(s)).collect() } else { Vec::new() } };
+        let (start, before) = (o.clone(), walls(&o));
+        o.rotate90();
+        let after = walls(&o);
+        for side in 0..4 {
+            assert_eq!(after[(side + 1) % 4], before[side], "wall {side}");
+        }
+        (0..3).for_each(|_| o.rotate90());
+        assert_eq!(walls(&o), walls(&start), "four quarter turns");
+    }
+
+    #[test]
+    fn a_plan_from_a_newer_version_is_refused() {
+        let newer = r#"{"format":"fplanbuilder-plan","version":2,"objects":[{"type":"Stairs"}]}"#;
+        assert!(Plan::from_json(newer).is_err_and(|e| e.contains("newer version")));
+        assert!(Plan::from_json(&Plan::sample().to_json().expect("saves")).is_ok());
     }
 
     #[test]

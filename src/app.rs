@@ -3,11 +3,12 @@
 use crate::builder;
 use crate::chat::{self, Backend, Message, Outcome, Who};
 use crate::draw::{self, Palette, PainterSink, Show};
+use crate::files::{read_limited, set_aside, write_safely};
 use crate::report::{self as rpt, ReportOptions};
 use crate::units::Units;
 use crate::walls::WallEditor;
 use crate::model::{
-    category_for, dir, rot, seg_dist, DoorStyle, Gallery, GalleryItem, Obj, Plan, Room, Shape, Wall, MAX_FILE_BYTES};
+    category_for, dir, rot, seg_dist, DoorStyle, Gallery, GalleryItem, Obj, Plan, Room, Shape, Wall};
 use egui::{
     pos2, vec2, Align2, Color32, Context, CursorIcon, FontId, Key, KeyboardShortcut, Modifiers, PointerButton, Pos2,
     Rect, Sense, Stroke, StrokeKind, Vec2,
@@ -79,6 +80,8 @@ struct Drag {
     idx: usize,
     start: Pos2,
     orig: Obj,
+    /// Once the object has moved: whether the plan had unsaved changes before, and its redo steps.
+    before: Option<(bool, Vec<Plan>)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -139,14 +142,6 @@ fn gallery_file() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("fplanbuilder").join("gallery.json"))
 }
 
-fn read_limited(path: &std::path::Path) -> Result<String, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("Could not open the file: {e}"))?;
-    if meta.len() > MAX_FILE_BYTES {
-        return Err("The file is too large to open.".into());
-    }
-    std::fs::read_to_string(path).map_err(|e| format!("Could not read the file: {e}"))
-}
-
 fn style(ctx: &Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = tok::PANEL;
@@ -176,13 +171,24 @@ fn style(ctx: &Context) {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>, file: Option<PathBuf>) -> App {
         style(&cc.egui_ctx);
-        let gallery_path = gallery_file();
+        App::start(gallery_file(), shot, file)
+    }
+
+    /// The app before any window exists.
+    fn start(mut gallery_path: Option<PathBuf>, shot: Option<PathBuf>, file: Option<PathBuf>) -> App {
         let mut status = String::from("Ready. Pick something from the gallery and click on the plan to drop it in.");
-        let gallery = match gallery_path.as_ref().filter(|p| p.exists()) {
-            Some(p) => match read_limited(p).and_then(|t| Gallery::from_json(&t)) {
+        let gallery = match gallery_path.clone().filter(|p| p.exists()) {
+            Some(p) => match read_limited(&p).and_then(|t| Gallery::from_json(&t)) {
                 Ok(g) => g,
                 Err(e) => {
-                    status = format!("Your saved gallery could not be read ({e}); using the standard one.");
+                    // The next save must not overwrite what may still be recoverable.
+                    status = match set_aside(&p) {
+                        Ok(kept) => format!("Your saved gallery could not be read, so the standard one is used. The old file was kept as {} ({e})", kept.display()),
+                        Err(why) => {
+                            gallery_path = None;
+                            format!("Your saved gallery could not be read or moved aside ({why}). Gallery changes will not be saved this time. ({e})")
+                        }
+                    };
                     Gallery::defaults()
                 }
             },
@@ -283,6 +289,7 @@ impl App {
     }
 
     fn new_plan(&mut self) {
+        self.drop_request();
         self.plan = Plan { objects: Vec::new(), units: self.plan.units };
         self.path = None;
         self.dirty = false;
@@ -296,6 +303,7 @@ impl App {
     fn open_path(&mut self, path: PathBuf) {
         match read_limited(&path).and_then(|t| Plan::from_json(&t)) {
             Ok(p) => {
+                self.drop_request();
                 self.plan = p;
                 self.status = format!("Opened {}.", path.display());
                 self.path = Some(path);
@@ -321,7 +329,7 @@ impl App {
             _ => rfd::FileDialog::new().add_filter("Floor plan", &["fplan"]).set_file_name("plan.fplan").save_file(),
         };
         let Some(path) = path else { return };
-        match self.plan.to_json().and_then(|t| std::fs::write(&path, t).map_err(|e| e.to_string())) {
+        match self.plan.to_json().and_then(|t| write_safely(&path, t)) {
             Ok(()) => {
                 self.status = format!("Saved {}.", path.display());
                 self.path = Some(path);
@@ -333,7 +341,7 @@ impl App {
 
     fn export_svg(&mut self) {
         if let Some(path) = rfd::FileDialog::new().add_filter("SVG drawing", &["svg"]).set_file_name("plan.svg").save_file() {
-            match std::fs::write(&path, draw::to_svg(&self.plan, &self.screen_show())) {
+            match write_safely(&path, draw::to_svg(&self.plan, &self.screen_show())) {
                 Ok(()) => self.status = format!("Exported {} (scale 1:50).", path.display()),
                 Err(e) => self.status = format!("Could not export: {e}"),
             }
@@ -358,8 +366,12 @@ impl App {
 
     // ---------- gallery ----------
 
-    fn save_gallery(&mut self) {
-        let Some(path) = self.gallery_path.clone() else { return };
+    /// Returns whether it was saved; if not, the status says why.
+    fn save_gallery(&mut self) -> bool {
+        let Some(path) = self.gallery_path.clone() else {
+            self.status = "Gallery changes last only until you close the app, because the gallery file cannot be used.".into();
+            return false;
+        };
         let res = self
             .gallery
             .to_json()
@@ -367,11 +379,12 @@ impl App {
                 if let Some(dir) = path.parent() {
                     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                 }
-                std::fs::write(&path, t).map_err(|e| e.to_string())
+                write_safely(&path, t)
             });
-        if let Err(e) = res {
+        if let Err(e) = &res {
             self.status = format!("Could not save the gallery: {e}");
         }
+        res.is_ok()
     }
 
     fn start_item(&mut self, item: &GalleryItem) {
@@ -885,6 +898,31 @@ impl App {
         Self::grips(o).iter().position(|g| (*g - h).length() <= tol)
     }
 
+    /// Show the dragged object where it is now. The undo step is taken at its first real change.
+    fn drag_to(&mut self, idx: usize, moved: Obj) {
+        if self.plan.objects.get(idx).is_none_or(|o| *o == moved) {
+            return;
+        }
+        if self.drag.as_ref().is_some_and(|d| d.before.is_none()) {
+            let before = (self.dirty, std::mem::take(&mut self.redo));
+            self.push_undo();
+            if let Some(d) = &mut self.drag {
+                d.before = Some(before);
+            }
+        }
+        self.plan.objects[idx] = moved;
+    }
+
+    /// Finish a drag. If the object ended where it began, it is as if nothing happened.
+    fn end_drag(&mut self) {
+        let Some(d) = self.drag.take() else { return };
+        if let (Some((dirty, redo)), true) = (d.before, self.plan.objects.get(d.idx) == Some(&d.orig)) {
+            self.undo.pop();
+            self.redo = redo;
+            self.dirty = dirty;
+        }
+    }
+
     fn select_input(&mut self, resp: &egui::Response, hover: Option<Pos2>, press: Option<Pos2>) {
         if resp.drag_started_by(PointerButton::Primary) {
             if let Some(p) = press {
@@ -894,12 +932,10 @@ impl App {
                     Self::grips(o).iter().position(|g| (*g - p).length() <= tol).map(|g| (i, g))
                 });
                 if let Some((i, g)) = grip {
-                    self.drag = Some(Drag { kind: DragKind::Grip(g), idx: i, start: p, orig: self.plan.objects[i].clone() });
-                    self.push_undo();
+                    self.drag = Some(Drag { kind: DragKind::Grip(g), idx: i, start: p, orig: self.plan.objects[i].clone(), before: None });
                 } else if let Some(i) = self.hit(p) {
                     self.selected = Some(i);
-                    self.drag = Some(Drag { kind: DragKind::Move, idx: i, start: p, orig: self.plan.objects[i].clone() });
-                    self.push_undo();
+                    self.drag = Some(Drag { kind: DragKind::Move, idx: i, start: p, orig: self.plan.objects[i].clone(), before: None });
                 }
             }
         }
@@ -913,18 +949,11 @@ impl App {
                     }
                     DragKind::Grip(g) => self.apply_grip(&orig, g, h, idx),
                 };
-                if idx < self.plan.objects.len() {
-                    self.plan.objects[idx] = moved;
-                }
+                self.drag_to(idx, moved);
             }
         }
         if resp.drag_stopped() {
-            if let Some(d) = self.drag.take() {
-                if self.plan.objects.get(d.idx) == Some(&d.orig) {
-                    // Nothing changed: drop the undo step we took.
-                    self.undo.pop();
-                }
-            }
+            self.end_drag();
         }
         if resp.clicked() {
             self.selected = hover.and_then(|h| self.hit(h));
@@ -1143,10 +1172,11 @@ impl App {
                     match read_limited(&p).and_then(|t| Gallery::from_json(&t)) {
                         Ok(g) => {
                             let (added, skipped) = self.gallery.merge(g.items);
-                            self.save_gallery();
-                            self.status = format!("Imported {added} gallery items.");
-                            if skipped > 0 {
-                                self.status += &format!(" {skipped} were in the gallery already.");
+                            if self.save_gallery() {
+                                self.status = format!("Imported {added} gallery items.");
+                                if skipped > 0 {
+                                    self.status += &format!(" {skipped} were in the gallery already.");
+                                }
                             }
                         }
                         Err(e) => self.status = e,
@@ -1155,7 +1185,7 @@ impl App {
             }
             if ui.button("Export").on_hover_text("Save the gallery to share it").clicked() {
                 if let Some(p) = rfd::FileDialog::new().add_filter("Gallery", &["json"]).set_file_name("gallery.json").save_file() {
-                    match self.gallery.to_json().and_then(|t| std::fs::write(&p, t).map_err(|e| e.to_string())) {
+                    match self.gallery.to_json().and_then(|t| write_safely(&p, t)) {
                         Ok(()) => self.status = format!("Exported the gallery to {}.", p.display()),
                         Err(e) => self.status = format!("Could not export the gallery: {e}"),
                     }
@@ -1163,8 +1193,9 @@ impl App {
             }
             if ui.button("Reset").on_hover_text("Go back to the standard gallery").clicked() {
                 self.gallery = Gallery::defaults();
-                self.save_gallery();
-                self.status = "The gallery is back to the standard items.".into();
+                if self.save_gallery() {
+                    self.status = "The gallery is back to the standard items.".into();
+                }
             }
         });
     }
@@ -1341,7 +1372,7 @@ impl App {
         let Some(p) = rfd::FileDialog::new().add_filter("Gallery", &["json"]).set_file_name(file).save_file() else {
             return;
         };
-        match Gallery::single(item).to_json().and_then(|t| std::fs::write(&p, t).map_err(|e| e.to_string())) {
+        match Gallery::single(item).to_json().and_then(|t| write_safely(&p, t)) {
             Ok(()) => self.status = format!("Exported \"{}\" to {}.", item.name, p.display()),
             Err(e) => self.status = format!("Could not export the item: {e}"),
         }
@@ -1433,8 +1464,9 @@ impl App {
                     Some(i) if i < self.gallery.items.len() => self.gallery.items[i] = item,
                     _ => self.gallery.items.push(item),
                 }
-                self.save_gallery();
-                self.status = format!("Saved \"{name}\" in the gallery.");
+                if self.save_gallery() {
+                    self.status = format!("Saved \"{name}\" in the gallery.");
+                }
                 self.gallery_edit = next;
             }
             (Some(false), _) | (None, false) => {}
@@ -1445,15 +1477,17 @@ impl App {
     fn shortcuts(&mut self, ctx: &Context) {
         let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
         let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
+        // While typing, undo, redo and the like belong to the text box.
+        let typing = ctx.wants_keyboard_input();
         let (redo, redo_y, undo, save, open, new, dup) = ctx.input_mut(|i| {
             (
-                i.consume_shortcut(&cmd_shift(Key::Z)),
-                i.consume_shortcut(&cmd(Key::Y)),
-                i.consume_shortcut(&cmd(Key::Z)),
+                !typing && i.consume_shortcut(&cmd_shift(Key::Z)),
+                !typing && i.consume_shortcut(&cmd(Key::Y)),
+                !typing && i.consume_shortcut(&cmd(Key::Z)),
                 i.consume_shortcut(&cmd(Key::S)),
                 i.consume_shortcut(&cmd(Key::O)),
                 i.consume_shortcut(&cmd(Key::N)),
-                i.consume_shortcut(&cmd(Key::D)),
+                !typing && i.consume_shortcut(&cmd(Key::D)),
             )
         });
         if redo || redo_y {
@@ -1473,7 +1507,7 @@ impl App {
         if dup {
             self.duplicate_selected();
         }
-        if ctx.wants_keyboard_input() {
+        if typing {
             return;
         }
         let pressed = |k| ctx.input(|i| i.key_pressed(k) && i.modifiers.is_none());
@@ -1545,7 +1579,8 @@ impl App {
             });
             if choice == Some(true) {
                 self.pending = None;
-                self.dirty = false;
+                // The plan counts as changed until a new one has really taken its place: the
+                // person may still cancel the file dialog.
                 self.do_pending(p);
                 if p == Pending::Quit {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1621,7 +1656,7 @@ impl App {
         let file_name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Untitled plan".into());
         let date = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
         let bytes = rpt::build(&self.plan, &self.report_opts, &file_name, &date);
-        match std::fs::write(&path, bytes) {
+        match write_safely(&path, bytes) {
             Ok(()) => {
                 self.status = format!("Saved the report to {}.", path.display());
                 self.report_open = false;
@@ -1767,12 +1802,21 @@ impl App {
         }
     }
 
+    /// Stop waiting for an answer: it was asked about a plan that is being closed.
+    fn drop_request(&mut self) {
+        if self.chat_rx.take().is_some() {
+            self.chat_log.push(Message { who: Who::Note, text: "The plan was closed, so the assistant's answer about it will not be used.".into() });
+        }
+    }
+
     fn poll_chat(&mut self, ctx: &Context) {
         let Some((rx, _)) = &self.chat_rx else { return };
         match rx.try_recv() {
             Ok(Ok((reply, via))) => {
                 self.chat_rx = None;
                 self.apply_reply(reply, via);
+                // Leave the message box, so that Ctrl+Z takes the drawing back.
+                ctx.memory_mut(|m| m.stop_text_input());
             }
             Ok(Err(e)) => {
                 self.chat_rx = None;
@@ -1818,13 +1862,17 @@ impl App {
             who: Who::Note,
             text: format!("{} {n} objects with {via}. Undo (Ctrl+Z) takes it back.", if replace { "Drew the plan:" } else { "Added" }),
         });
+        if reply.unreadable > 0 {
+            self.chat_log.push(Message { who: Who::Note, text: format!("{} more could not be read and were left out. Check the plan.", reply.unreadable) });
+        }
         self.status = "The assistant updated the plan.".into();
     }
 
     fn chat_panel(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Plan assistant").strong());
-            ui.label(egui::RichText::new("Describe a floor plan and an AI draws it with walls, doors and windows you can edit.").small().color(tok::TEXT_DIM));
+            ui.label(egui::RichText::new("Describe a floor plan and an AI draws it with walls, doors and windows you can edit.").small().color(tok::TEXT_DIM))
+                .on_hover_text("Your message, the current plan and your gallery are sent to Anthropic. Nothing is sent until you press Send.");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("Hide").clicked() {
                     self.chat_open = false;
@@ -2198,5 +2246,135 @@ impl eframe::App for App {
         self.report_window(ctx);
         self.walls_window(ctx);
         self.screenshot(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::tests::folder;
+
+    fn app() -> App {
+        App::start(None, None, None)
+    }
+
+    fn reply(mode: &str) -> chat::Reply {
+        chat::Reply { message: String::new(), mode: mode.into(), objects: Plan::sample().objects[..1].to_vec(), unreadable: 0 }
+    }
+
+    /// One frame with some keys pressed, with or without a text box holding the focus.
+    fn keys(app: &mut App, typing: bool, key: Key) {
+        let ctx = Context::default();
+        let mut text = String::new();
+        let press = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+        for events in [vec![], vec![], vec![press]] {
+            let input = egui::RawInput { events, modifiers: Modifiers::COMMAND, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                app.shortcuts(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let r = ui.text_edit_singleline(&mut text);
+                    if typing {
+                        r.request_focus();
+                    }
+                });
+            });
+        }
+    }
+
+    #[test]
+    fn a_damaged_gallery_is_kept_when_the_next_one_is_saved() {
+        let dir = folder("gallery");
+        let path = dir.join("gallery.json");
+        std::fs::write(&path, "{ my items, cut sho").expect("writes");
+        let mut app = App::start(Some(path.clone()), None, None);
+        assert!(app.status.contains("could not be read"), "{}", app.status);
+        assert!(app.save_gallery());
+        assert!(Gallery::from_json(&read_limited(&path).expect("reads")).is_ok());
+        let kept: Vec<String> = std::fs::read_dir(&dir)
+            .expect("lists")
+            .map(|e| e.expect("entry").path())
+            .filter(|p| *p != path)
+            .map(|p| std::fs::read_to_string(p).expect("reads"))
+            .collect();
+        assert_eq!(kept, ["{ my items, cut sho"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_plan_stays_unsaved_until_another_takes_its_place() {
+        let dir = folder("open");
+        let mut app = app();
+        app.push_undo();
+        app.open_path(dir.join("missing.fplan"));
+        assert!(app.dirty, "nothing was opened, so the changes are still unsaved");
+        app.do_pending(Pending::New);
+        assert!(!app.dirty && app.plan.objects.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_answer_about_a_closed_plan_is_not_used() {
+        let mut app = app();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.chat_rx = Some((rx, Instant::now()));
+        app.new_plan();
+        assert!(tx.send(Ok((reply("replace"), "test"))).is_err(), "nobody is listening any more");
+        app.poll_chat(&Context::default());
+        assert!(app.plan.objects.is_empty());
+    }
+
+    #[test]
+    fn an_answer_about_the_open_plan_is_used_and_can_be_undone() {
+        let mut app = app();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.chat_rx = Some((rx, Instant::now()));
+        tx.send(Ok((reply("replace"), "test"))).expect("sends");
+        app.poll_chat(&Context::default());
+        assert_eq!(app.plan.objects.len(), 1);
+        app.undo();
+        assert_eq!(app.plan, Plan::sample());
+    }
+
+    #[test]
+    fn a_drag_that_ends_where_it_began_changes_nothing() {
+        let mut app = app();
+        app.redo.push(Plan::default());
+        let orig = app.plan.objects[0].clone();
+        let start = |app: &mut App| app.drag = Some(Drag { kind: DragKind::Move, idx: 0, start: Pos2::ZERO, orig: orig.clone(), before: None });
+        let mut moved = orig.clone();
+        moved.translate(vec2(100.0, 0.0));
+
+        start(&mut app);
+        app.drag_to(0, orig.clone());
+        app.end_drag();
+        assert_eq!((app.dirty, app.undo.len(), app.redo.len()), (false, 0, 1));
+
+        start(&mut app);
+        app.drag_to(0, moved.clone());
+        app.drag_to(0, orig.clone());
+        app.end_drag();
+        assert_eq!((app.dirty, app.undo.len(), app.redo.len()), (false, 0, 1));
+
+        start(&mut app);
+        app.drag_to(0, moved.clone());
+        app.end_drag();
+        assert_eq!((app.dirty, app.undo.len(), app.redo.len()), (true, 1, 0));
+        app.undo();
+        assert_eq!(app.plan.objects[0], orig);
+    }
+
+    #[test]
+    fn undo_and_duplicate_leave_the_plan_alone_while_typing() {
+        let mut app = app();
+        app.push_undo();
+        app.selected = Some(0);
+        let count = app.plan.objects.len();
+        keys(&mut app, true, Key::Z);
+        keys(&mut app, true, Key::D);
+        assert_eq!((app.undo.len(), app.plan.objects.len()), (1, count));
+        keys(&mut app, false, Key::D);
+        assert_eq!(app.plan.objects.len(), count + 1);
+        keys(&mut app, false, Key::Z);
+        assert_eq!(app.plan.objects.len(), count);
     }
 }

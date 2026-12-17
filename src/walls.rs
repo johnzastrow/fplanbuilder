@@ -191,6 +191,8 @@ impl WallEditor {
 
     fn picture(&mut self, ui: &mut egui::Ui, plan: &Plan, room: &mut Room) -> bool {
         let (u, side) = (plan.units, self.side);
+        // Points are picked out by their place in the line, so the stored ones must match it.
+        room.settle_breaks();
         let (area, canvas) = ui.allocate_exact_size(SIZE, Sense::click());
         let view = elevation::view(plan, room, side);
         let length = view.width;
@@ -475,6 +477,27 @@ mod tests {
         let p = r.profile(0);
         assert_eq!(p.len(), 3);
         assert!((p[1].0 - 2000.0).abs() <= 20.0 && (p[1].1 - 1800.0).abs() <= 20.0, "{p:?}");
+    }
+
+    #[test]
+    fn dragging_moves_the_point_under_the_pointer_whatever_order_they_are_stored_in() {
+        let mut r = room();
+        r.ceiling_entry(0).breaks = [(3000.0, 2400.0), (9000.0, 2000.0), (1000.0, 2400.0)].map(|(at, height)| Break { at, height }).to_vec();
+        drag((1000.0, 2400.0), (1500.0, 1800.0), &mut r);
+        let p = r.profile(0);
+        assert_eq!(p.len(), 4, "{p:?}");
+        assert!((p[1].0 - 1500.0).abs() <= 20.0 && (p[1].1 - 1800.0).abs() <= 20.0, "{p:?}");
+        assert_eq!(p[2], (3000.0, 2400.0));
+    }
+
+    #[test]
+    fn a_point_cannot_be_dragged_past_the_corner_of_a_room_that_was_made_smaller() {
+        let mut r = room();
+        r.ceiling_entry(0).breaks = [(3000.0, 2400.0), (9000.0, 2000.0)].map(|(at, height)| Break { at, height }).to_vec();
+        drag((3000.0, 2400.0), (4100.0, 2400.0), &mut r);
+        let p = r.profile(0);
+        assert_eq!(p.len(), 3, "{p:?}");
+        assert!(p[1].0 < r.wall_length(0));
     }
 
     #[test]

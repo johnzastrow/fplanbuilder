@@ -9,7 +9,8 @@ from an editable gallery of objects with size settings.
 - Doors and windows snap into the nearest wall and take its thickness. Rooms that share an edge share a wall.
 - Units: millimetres, centimetres, metres, feet and inches, or inches. Type sizes in any unit (900mm, 8' 6").
 - Plan assistant: describe a plan in words and an AI draws it (Claude Code on this computer, or an Anthropic
-  API key in `ANTHROPIC_API_KEY`).
+  API key in `ANTHROPIC_API_KEY`). Your message, the current plan and your gallery are sent to Anthropic
+  when you press Send; nothing is sent otherwise. Claude Code is started without tools, so it can only answer.
 - PDF report: summary, whole plan, a dimensioned sheet per room (furniture sizes, door and window
   positions, open floor), side views of each wall, and lists of every object. All measurements are
   taken inside the walls. Choose paper, colour or black and white, and what the pictures show.
