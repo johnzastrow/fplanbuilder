@@ -1,15 +1,15 @@
 ---
 title: "Floor Plan Builder Tutorial"
-subtitle: "Building a study, using each feature once. For version 0.5.0."
+subtitle: "Building a study, using each feature once. For version 0.6.0."
 lang: en
 ---
 
 ## Before you start: which version do you have?
 
-This tutorial is for **Floor Plan Builder 0.5.0**. You can find your version in the app in three places:
+This tutorial is for **Floor Plan Builder 0.6.0**. You can find your version in the app in three places:
 
-- the **title bar** of the window: "Floor Plan Builder 0.5.0 - ..."
-- the **status bar** along the bottom: "Version 0.5.0"
+- the **title bar** of the window: "Floor Plan Builder 0.6.0 - ..."
+- the **status bar** along the bottom: "Version 0.6.0"
 - the top of the **Help** window (press **Help** in the toolbar, as below)
 
 It is also printed at the foot of every PDF report, and `fplanbuilder --version` prints it in a terminal.
@@ -181,12 +181,26 @@ because you are facing the other way.
 You can tick several walls at once. **Mirror** beside a breakpoint copies just that one point.
 Close the window when you are done.
 
+## See where the ceiling is low
+
+![The shaded floor has less than 6' 6" of headroom.](images/21-low-ceiling.png)
+
+Floor under a low ceiling is **shaded**, with a line where the ceiling reaches the limit. In the study it
+is a strip 1' 6" wide along the right wall. Select the room to read how much floor has full headroom:
+105 of 120 square feet.
+
+- With nothing selected, **Low means under** in Properties sets the limit. It starts at 6' 6" (2.0 m on
+  metric plans) and is saved with the plan. **Reset** goes back to that.
+- **Low ceilings** under **Show on the plan** switches the shading on or off. The report has its own switch.
+- Heights are known along the walls only. Simple slopes and ridges come out exactly; for other shapes
+  the middle of the room is an estimate, and the report says so.
+
 ## Look around
 
 - **Zoom** with the mouse wheel; drag with the right or middle button to **pan**.
 - **Fit view** (or **Z**) shows the whole plan.
 - With nothing selected, **Show on the plan** switches dimensions, names, areas, doors, windows,
-  furniture and notes on or off. **Show overall dimensions** controls the outer measurements.
+  furniture, notes and low ceilings on or off. **Show overall dimensions** controls the outer measurements.
 - The room schedule in Properties lists each room; click a name to select it.
 
 ## Ask the plan assistant
@@ -206,7 +220,21 @@ stay on your computer. Everything else in this tutorial works offline.
 - **Export SVG** saves a 1:50 drawing of the plan for printing or other drawing programs.
 
 The finished study from this tutorial, `study.fplan`, is attached to the
-[v0.5.0 release](https://github.com/johnzastrow/fplanbuilder/releases/tag/v0.5.0).
+[v0.6.0 release](https://github.com/johnzastrow/fplanbuilder/releases/tag/v0.6.0).
+
+## If the app closes unexpectedly
+
+![The next start offers the unsaved work.](images/22-recover.png)
+
+While a plan has unsaved changes, the app keeps a **recovery copy** of it, updated every 30 seconds. Your
+own file is not touched until you save. After a crash or a power cut, the next start offers the copy:
+
+- **Recover** opens it as a plan with unsaved changes. Save it to keep it. If your file was changed in the
+  meantime, Save asks for a new name, so that nothing is overwritten.
+- **Delete** removes the copy for good. **Decide later** asks again at the next start.
+
+The copy is deleted when you save, discard your changes or close the app normally. It is an ordinary,
+unencrypted file in your user settings folder (on Windows, `%APPDATA%\fplanbuilder\recovery`).
 
 ## Make the PDF report
 
@@ -222,7 +250,8 @@ which **pages** to include; which **rooms** to zoom into; and what to **show in 
 
 ![A wall page, with the slope on the top and bottom walls.](images/20-report-walls.png)
 
-The report has a summary with the whole plan, a page for each room, the walls seen face on, and lists
+The report has a summary with the whole plan, a page for each room (with its shaded
+low floor and standing area), the walls seen face on, and lists
 of every object. Measurements are taken inside the walls.
 
 ## Shortcuts and command line
@@ -247,4 +276,4 @@ of every object. Measurements are taken inside the walls.
 | `fplanbuilder --units m --report study.pdf study.fplan` | The same, in chosen units (mm, cm, m, in, ft-in) |
 | `fplanbuilder --ask "a 3 x 4 m bedroom" --out room.fplan` | Have the assistant draw a plan |
 
-*Figures show Floor Plan Builder 0.5.0 on Windows.*
+*Figures show Floor Plan Builder 0.6.0 on Windows.*

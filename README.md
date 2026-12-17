@@ -19,6 +19,11 @@ from an editable gallery of objects with size settings.
 - Sloped ceilings: select a room and choose "Walls and ceiling..." to see each wall face on. Drag the
   corners and breakpoints of the ceiling line, or type their distances and heights. Mirror a breakpoint,
   or a wall's whole ceiling line, to any of the other walls.
+- Low ceilings: floor with less than 6' 6" of headroom (2.0 m on metric plans, or your own limit) is shaded on
+  screen, in the SVG and in the report, which also gives each such room's floor area with full standing height.
+- Recovery copies: unsaved changes are copied every 30 seconds, and offered at the next start if the app
+  or the computer stops unexpectedly. Your own file is only changed when you save. The copies are ordinary,
+  unencrypted files in your user settings folder, deleted once you save, discard or close normally.
 - SVG export at 1:50; undo and redo; plans saved as `.fplan` (JSON).
 
 ## Your own furniture
@@ -51,7 +56,7 @@ Shaping the bedroom's sloped ceiling, one wall at a time:
 To make the same report yourself: `fplanbuilder --report example-report.pdf`
 
 ## Tutorial
-Build a study from scratch, using each feature once, with screenshots (version 0.5.0):
+Build a study from scratch, using each feature once, with screenshots (version 0.6.0):
 [PDF](docs/tutorial/tutorial.pdf), [Markdown](docs/tutorial/tutorial.md), or
 [HTML](docs/tutorial/tutorial.html) (download it and open it in a browser). The finished plan is
 [study.fplan](docs/tutorial/study.fplan).
@@ -84,5 +89,21 @@ script, use `Start-Process -Wait` (PowerShell) or `start /wait` (Command Prompt)
 Install Rust (https://rustup.rs), then `cargo build --release`. On Linux, first install
 `libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev`.
 
+Every push to `main` and every pull request is tested on Windows and Linux. To run the same checks:
+`cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. A release tag must match the
+version in `Cargo.toml`, or the release stops. To try a build without touching your own gallery and recovery
+copies, set `FPLAN_CONFIG_DIR` to an empty folder.
+
 To build the Windows setup program, install Inno Setup 6, then run
 `ISCC /DAppVersion=<version> installer\fplanbuilder.iss`.
+
+## Licence
+Copyright (c) 2026 John Zastrow. Licensed under the [MIT License](LICENSE-MIT) or the
+[Apache License 2.0](LICENSE-APACHE), at your choice.
+
+Every download includes [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), with the licences of the open-source
+libraries and fonts inside the app. After changing dependencies, rebuild it with
+`cargo about generate about.hbs -o THIRD-PARTY-NOTICES.txt` (needs `cargo install cargo-about --features cli`).
+
+Some interaction rules and colours follow measurements of CADCraft (MIT OR Apache-2.0), as
+[MECHANICS.md](MECHANICS.md) describes. This project's code was written from those measurements, not copied.

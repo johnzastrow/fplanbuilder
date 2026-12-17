@@ -59,7 +59,7 @@ impl View {
 
 pub fn view(plan: &Plan, room: &Room, side: usize) -> View {
     let inner = sheet::interior(room);
-    let width = if side % 2 == 0 { inner.width() } else { inner.height() };
+    let width = if side.is_multiple_of(2) { inner.width() } else { inner.height() };
     // Distance from the viewer's left corner: facing the bottom or left wall turns the plan round.
     let along = |p: Pos2| match side {
         0 => p.x - inner.min.x,
@@ -90,7 +90,7 @@ pub fn view(plan: &Plan, room: &Room, side: usize) -> View {
         if gap > AGAINST {
             continue;
         }
-        let (a, b) = if side % 2 == 0 { (along(f.min), along(f.max)) } else { (along(pos2(0.0, f.min.y)), along(pos2(0.0, f.max.y))) };
+        let (a, b) = if side.is_multiple_of(2) { (along(f.min), along(f.max)) } else { (along(pos2(0.0, f.min.y)), along(pos2(0.0, f.max.y))) };
         let fx = it.fixture;
         parts.push(Part {
             u0: a.min(b).clamp(0.0, width),

@@ -32,6 +32,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 [Files]
 Source: "target\release\fplanbuilder.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Floor Plan Builder"; Filename: "{app}\fplanbuilder.exe"

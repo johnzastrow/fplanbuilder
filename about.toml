@@ -1,0 +1,10 @@
+# Settings for cargo-about, which writes THIRD-PARTY-NOTICES.txt. Run this again whenever
+# Cargo.lock changes (cargo-about is a tool for this only; the app does not use it):
+#   cargo about generate about.hbs -o THIRD-PARTY-NOTICES.txt
+accepted = [
+    "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib",
+    "BSL-1.0", "0BSD", "CC0-1.0", "Unlicense", "Unicode-3.0", "MPL-2.0", "CDLA-Permissive-2.0", "OFL-1.1", "Ubuntu-font-1.0",
+]
+targets = ["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true

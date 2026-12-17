@@ -4,6 +4,7 @@ use crate::builder;
 use crate::chat::{self, Backend, Message, Outcome, Who};
 use crate::draw::{self, Palette, PainterSink, Show};
 use crate::files::{read_limited, set_aside, write_safely};
+use crate::recovery::{self, Found, Origin, Session};
 use crate::report::{self as rpt, ReportOptions};
 use crate::units::Units;
 use crate::walls::WallEditor;
@@ -100,7 +101,12 @@ struct View {
 pub struct App {
     plan: Plan,
     path: Option<PathBuf>,
+    /// The file at `path` as it was when this plan was read from it or written to it.
+    stamp: Option<recovery::Stamp>,
     dirty: bool,
+    session: Option<Session>,
+    /// Copies from earlier sessions that the person has not decided about yet.
+    found: Vec<Found>,
     undo: Vec<Plan>,
     redo: Vec<Plan>,
     prop_undo_armed: bool,
@@ -138,8 +144,10 @@ pub struct App {
     chat_backend: Backend,
 }
 
-fn gallery_file() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("fplanbuilder").join("gallery.json"))
+/// The app's own settings folder. `FPLAN_CONFIG_DIR` puts it elsewhere, so that a test copy can run
+/// without touching the real one.
+fn config_folder() -> Option<PathBuf> {
+    std::env::var_os("FPLAN_CONFIG_DIR").map(PathBuf::from).or_else(|| dirs::config_dir().map(|d| d.join("fplanbuilder")))
 }
 
 fn style(ctx: &Context) {
@@ -171,7 +179,13 @@ fn style(ctx: &Context) {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, shot: Option<PathBuf>, file: Option<PathBuf>) -> App {
         style(&cc.egui_ctx);
-        App::start(gallery_file(), shot, file)
+        let folder = config_folder();
+        let taking_picture = shot.is_some();
+        let mut app = App::start(folder.as_ref().map(|d| d.join("gallery.json")), shot, file);
+        if let Some(d) = folder.filter(|_| !taking_picture) {
+            app.start_recovery(&d.join("recovery"));
+        }
+        app
     }
 
     /// The app before any window exists.
@@ -199,7 +213,10 @@ impl App {
         let mut app = App {
             plan: sample,
             path: None,
+            stamp: None,
             dirty: false,
+            session: None,
+            found: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
             prop_undo_armed: false,
@@ -259,6 +276,104 @@ impl App {
         app
     }
 
+    // ---------- recovery copies ----------
+
+    fn start_recovery(&mut self, folder: &std::path::Path) {
+        self.found = recovery::left_behind(folder);
+        match Session::start(folder) {
+            Ok(s) => self.session = Some(s),
+            Err(e) => self.status = format!("Recovery copies are off, so save often: {e}"),
+        }
+    }
+
+    fn keep_copy(&mut self, ctx: &Context) {
+        let Some(s) = &mut self.session else { return };
+        if let Some(e) = s.error() {
+            self.status = format!("Could not keep a recovery copy, so save often: {e}");
+        }
+        let origin = Origin { path: self.path.clone(), stamp: self.stamp };
+        if let Some(wait) = s.keep(&self.plan, &origin, self.dirty, Instant::now()) {
+            // Nothing else wakes the window while nobody touches it.
+            ctx.request_repaint_after(wait);
+        }
+    }
+
+    /// Open a copy as a plan with unsaved changes.
+    fn recover(&mut self, found: Found) {
+        let plan = match &found.plan {
+            Ok(p) => p.clone(),
+            Err(e) => {
+                self.status = format!("This copy cannot be read: {e}");
+                return;
+            }
+        };
+        self.new_plan();
+        self.plan = plan;
+        self.dirty = true;
+        let name = found.name();
+        self.status = match found.origin.path.clone() {
+            Some(p) if found.origin.stamp.is_some() && recovery::stamp(&p) == found.origin.stamp => {
+                self.path = Some(p);
+                self.stamp = found.origin.stamp;
+                format!("Recovered {name}. It is not saved yet.")
+            }
+            // Without a path, Save asks where to put it and cannot overwrite the changed file.
+            Some(p) => format!("Recovered {name}, but {} was changed, moved or deleted since. Save will ask for a new name.", p.display()),
+            None => "Recovered an untitled plan. It is not saved yet.".into(),
+        };
+        if let Some(s) = &mut self.session {
+            s.adopt(&self.plan, found);
+        }
+    }
+
+    fn recovery_window(&mut self, ctx: &Context) {
+        if self.found.is_empty() {
+            return;
+        }
+        let (mut open, mut delete, mut later) = (None, None, false);
+        egui::Modal::new(egui::Id::new("recovery")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("Recover unsaved work");
+            ui.label("Floor Plan Builder closed before these changes were saved.");
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                for (i, f) in self.found.iter().enumerate() {
+                    ui.separator();
+                    let name = ui.strong(f.name());
+                    if let Some(p) = &f.origin.path {
+                        name.on_hover_text(p.display().to_string());
+                    }
+                    match &f.plan {
+                        Ok(p) => ui.label(format!("Copy from {}, {} objects", f.saved, p.objects.len())),
+                        Err(e) => ui.label(format!("This copy cannot be read: {e}")),
+                    };
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(f.plan.is_ok(), egui::Button::new("Recover")).clicked() {
+                            open = Some(i);
+                        }
+                        if ui.button("Delete").on_hover_text("Delete this copy for good. The plan file itself is not touched.").clicked() {
+                            delete = Some(i);
+                        }
+                    });
+                }
+            });
+            ui.separator();
+            later = ui.button("Decide later").on_hover_text("Keep the copies and ask again at the next start").clicked();
+        });
+        if let Some(i) = open {
+            let f = self.found.remove(i);
+            // Any others stay on disk for the next start.
+            self.found.clear();
+            self.recover(f);
+        } else if let Some(i) = delete {
+            if let Err(e) = self.found.remove(i).delete() {
+                self.status = format!("Could not delete the copy: {e}");
+            }
+        } else if later {
+            self.found.clear();
+        }
+    }
+
     // ---------- document ----------
 
     fn push_undo(&mut self) {
@@ -290,8 +405,9 @@ impl App {
 
     fn new_plan(&mut self) {
         self.drop_request();
-        self.plan = Plan { objects: Vec::new(), units: self.plan.units };
+        self.plan = Plan { units: self.plan.units, ..Plan::default() };
         self.path = None;
+        self.stamp = None;
         self.dirty = false;
         self.undo.clear();
         self.redo.clear();
@@ -301,8 +417,11 @@ impl App {
     }
 
     fn open_path(&mut self, path: PathBuf) {
+        // Taken before reading: a change made meanwhile is then noticed later, not missed.
+        let stamp = recovery::stamp(&path);
         match read_limited(&path).and_then(|t| Plan::from_json(&t)) {
             Ok(p) => {
+                self.stamp = stamp;
                 self.drop_request();
                 self.plan = p;
                 self.status = format!("Opened {}.", path.display());
@@ -332,6 +451,7 @@ impl App {
         match self.plan.to_json().and_then(|t| write_safely(&path, t)) {
             Ok(()) => {
                 self.status = format!("Saved {}.", path.display());
+                self.stamp = recovery::stamp(&path);
                 self.path = Some(path);
                 self.dirty = false;
             }
@@ -1220,8 +1340,13 @@ impl App {
                 self.dirty = true;
                 self.plan.objects[i] = o.clone();
             }
-            if matches!(o, Obj::Room(_)) {
+            if let Obj::Room(r) = &o {
                 ui.add_space(6.0);
+                let low = crate::headroom::low_floor(r, self.plan.low_limit()).area;
+                if low > 0.0 {
+                    let standing = units.area((r.area_m2() * 1.0e6 - low).max(0.0));
+                    ui.label(format!("Headroom of {} or more: {standing}", units.len(self.plan.low_limit())));
+                }
                 if ui.button("Walls and ceiling...").on_hover_text("See each wall face on and shape a sloped ceiling").clicked() {
                     self.walls_open = true;
                 }
@@ -1308,6 +1433,24 @@ impl App {
             ui.add_space(6.0);
             ui.label(egui::RichText::new("Show on the plan").strong());
             show_checks(ui, &mut self.show);
+            ui.horizontal(|ui| {
+                ui.label("Low means under");
+                let mut limit = self.plan.low_limit();
+                let mut to = self.plan.low_ceiling;
+                if len_value(ui, self.plan.units, &mut limit, 500.0, 5000.0).changed() {
+                    to = Some(limit);
+                }
+                if to.is_some() && ui.small_button("Reset").on_hover_text("Go back to the usual height").clicked() {
+                    to = None;
+                }
+                if to != self.plan.low_ceiling {
+                    if !self.prop_undo_armed {
+                        self.push_undo();
+                        self.prop_undo_armed = true;
+                    }
+                    self.plan.low_ceiling = to;
+                }
+            });
             ui.horizontal(|ui| {
                 ui.label("Grid step");
                 len_value(ui, self.plan.units, &mut self.grid, 5.0, 1000.0);
@@ -1619,7 +1762,7 @@ impl App {
 
     /// What the plan view shows, in the plan's units.
     fn screen_show(&self) -> Show {
-        Show { units: self.plan.units, ..self.show }
+        Show { units: self.plan.units, low_limit: self.plan.low_limit(), ..self.show }
     }
 
     fn units_combo(&mut self, ui: &mut egui::Ui, id: &str) {
@@ -1637,7 +1780,7 @@ impl App {
     }
 
     fn open_report(&mut self) {
-        self.report_opts.show = Show { units: self.plan.units, ..self.show };
+        self.report_opts.show = self.screen_show();
         if self.report_opts.title.trim().is_empty() || self.report_opts.title == "Floor plan report" {
             if let Some(n) = self.path.as_ref().and_then(|p| p.file_stem()) {
                 self.report_opts.title = format!("Floor plan report: {}", n.to_string_lossy());
@@ -1740,9 +1883,9 @@ impl App {
                 let pal = Palette::paper();
                 p.rect_filled(r, 2.0, pal.bg);
                 if let Some(b) = self.plan.bounds() {
-                    let b = b.expand(b.width().max(b.height()) * 0.03);
-                    // Dimension lines sit about 46 px outside the plan; keep room for them.
-                    let inner = if o.show.dimensions { r.shrink(70.0) } else { r.shrink(10.0) };
+                    // Dimension lines and their text reach about 64 px past the plan, below and to the right.
+                    let beside = if o.show.dimensions { 66.0 } else { 10.0 };
+                    let inner = Rect::from_min_max(r.min + vec2(10.0, 10.0), r.max - vec2(beside, beside));
                     let scale = (inner.width() / b.width()).min(inner.height() / b.height());
                     let origin = inner.center() - b.center().to_vec2() * scale;
                     let mut sink = PainterSink { painter: &p, origin, scale, text: true };
@@ -1755,6 +1898,8 @@ impl App {
                         pv.label_dim = Color32::BLACK;
                         pv.dim = Color32::BLACK;
                         pv.wall = Color32::from_gray(150);
+                        pv.low = Color32::from_gray(225);
+                        pv.low_edge = Color32::BLACK;
                     }
                     draw::draw_plan(&mut sink, &self.plan.objects, &pv, &o.show);
                     draw::overall_dimensions(&mut sink, &self.plan, &pv, &o.show);
@@ -2053,6 +2198,7 @@ fn show_checks(ui: &mut egui::Ui, s: &mut Show) {
     ui.checkbox(&mut s.furniture, "Furniture");
     ui.add_enabled(s.furniture, egui::Checkbox::new(&mut s.furniture_names, "Furniture names"));
     ui.checkbox(&mut s.notes, "Notes");
+    ui.checkbox(&mut s.low_ceilings, "Low ceilings").on_hover_text("Shade the floor where the ceiling is too low to stand");
 }
 
 fn deg(ui: &mut egui::Ui, label: &str, v: &mut f32, min: f32, max: f32) -> bool {
@@ -2210,7 +2356,9 @@ impl eframe::App for App {
             if self.dirty { " *" } else { "" }
         );
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
-        self.shortcuts(ctx);
+        if self.found.is_empty() {
+            self.shortcuts(ctx);
+        }
 
         egui::TopBottomPanel::top("toolbar")
             .frame(egui::Frame::default().fill(tok::CHROME).inner_margin(egui::Margin::symmetric(8, 6)))
@@ -2245,7 +2393,18 @@ impl eframe::App for App {
         self.dialogs(ctx);
         self.report_window(ctx);
         self.walls_window(ctx);
+        self.recovery_window(ctx);
+        self.keep_copy(ctx);
         self.screenshot(ctx);
+    }
+
+    /// The window closes in the normal way; after a crash this does not run and the copy stays.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if !self.dirty || self.allow_close {
+            if let Some(s) = self.session.take() {
+                s.finish();
+            }
+        }
     }
 }
 
@@ -2309,6 +2468,49 @@ mod tests {
         assert!(app.dirty, "nothing was opened, so the changes are still unsaved");
         app.do_pending(Pending::New);
         assert!(!app.dirty && app.plan.objects.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_crash_gives_the_plan_back_and_a_changed_file_is_not_overwritten() {
+        let dir = folder("recover");
+        let (copies, file) = (dir.join("recovery"), dir.join("home.fplan"));
+        std::fs::write(&file, Plan::sample().to_json().expect("json")).expect("writes");
+        let crash = || {
+            let mut a = app();
+            a.start_recovery(&copies);
+            a.open_path(file.clone());
+            a.selected = Some(0);
+            a.delete_selected();
+            let origin = Origin { path: a.path.clone(), stamp: a.stamp };
+            let s = a.session.as_mut().expect("a session");
+            let now = Instant::now();
+            s.keep(&a.plan, &origin, true, now);
+            s.keep(&a.plan, &origin, true, now + recovery::EVERY);
+            a.plan.clone()
+        };
+        let next_start = || {
+            let mut b = app();
+            b.start_recovery(&copies);
+            let f = b.found.remove(0);
+            b.recover(f);
+            b
+        };
+
+        let lost = crash();
+        let mut b = next_start();
+        assert_eq!((&b.plan, b.dirty, b.path.as_ref()), (&lost, true, Some(&file)));
+        // Closed normally after choosing to discard: nothing is left.
+        b.allow_close = true;
+        eframe::App::on_exit(&mut b, None);
+        assert!(recovery::left_behind(&copies).is_empty());
+
+        crash();
+        std::fs::write(&file, "someone else's newer version").expect("writes");
+        let b = next_start();
+        assert_eq!((&b.plan, b.dirty, b.path.as_ref()), (&lost, true, None));
+        assert!(b.status.contains("changed"), "{}", b.status);
+        drop(b);
         let _ = std::fs::remove_dir_all(dir);
     }
 

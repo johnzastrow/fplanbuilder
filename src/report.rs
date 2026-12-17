@@ -2,6 +2,7 @@
 //! listing every property of every object.
 
 use crate::draw::{self, Palette, Show};
+use crate::headroom::{estimated, low_floor};
 use crate::elevation;
 use crate::model::{seg_dist, DoorStyle, Obj, Plan, Room};
 use crate::pdf::{self, Align, Page, PageSink};
@@ -355,12 +356,20 @@ fn key_table(page: &mut Page, top: f32, w: f32, rows: &[[String; 4]]) {
 }
 const KEY_ROW: f32 = 12.0;
 
+/// How much of a room's floor has full standing height, if some of it has not.
+fn standing(r: &Room, show: &Show) -> Option<String> {
+    let low = low_floor(r, show.low_limit).area;
+    let all = r.area_m2() * 1.0e6;
+    (show.low_ceilings && low > all * 0.001).then(|| format!("{} of {}", show.units.area((all - low).max(0.0)), show.units.area(all)))
+}
+
 fn rooms_of(plan: &Plan) -> Vec<&Room> {
     plan.objects.iter().filter_map(|x| if let Obj::Room(r) = x { Some(r) } else { None }).collect()
 }
 
 /// Build the whole report as PDF bytes.
 pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec<u8> {
+    let o = &ReportOptions { show: Show { low_limit: plan.low_limit(), ..o.show }, ..o.clone() };
     let (pw, ph) = o.paper.size();
     let (w, h) = if o.landscape { (ph, pw) } else { (pw, ph) };
     let title = if o.title.trim().is_empty() { "Floor plan report".to_string() } else { o.title.trim().to_string() };
@@ -391,6 +400,9 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
                 [room] => {
                     facts.push(("Inside the walls".into(), size(room)));
                     facts.push(("Ceiling height".into(), height(u, room.ceiling(), room.height.is_some())));
+                    if let Some(standing) = standing(room, &o.show) {
+                        facts.push((format!("Headroom of {} or more", u.len(o.show.low_limit)), standing));
+                    }
                     for c in &room.ceilings {
                         let side = usize::from(c.wall);
                         let points = room.profile(side);
@@ -445,6 +457,9 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
                 d.new_page();
             }
             d.heading("Whole plan", 12.0);
+            if rooms.iter().any(|r| standing(r, &o.show).is_some()) {
+                d.note(&format!("Shaded floor has less than {} of headroom.", u.len(o.show.low_limit)));
+            }
             let area = Rect::from_min_max(pos2(MARGIN, d.y + 4.0), pos2(w - MARGIN, d.bottom()));
             plan_view(d.page(), area, plan, &o.show, o.black_and_white);
             d.y = d.bottom();
@@ -468,6 +483,11 @@ pub fn build(plan: &Plan, o: &ReportOptions, file_name: &str, date: &str) -> Vec
                 u.len(inner.height()),
                 u.area(r.area_m2() * 1.0e6)
             ));
+            if let Some(standing) = standing(r, &o.show) {
+                let limit = u.len(o.show.low_limit);
+                let guess = if estimated(r) { " Away from the walls this is an estimate." } else { "" };
+                d.note(&format!("Shaded floor has less than {limit} of headroom. Full standing height: {standing}.{guess}"));
+            }
 
             let rows = item_rows(plan, r, u);
             let table_h = if rows.is_empty() { 0.0 } else { KEY_ROW * (rows.len().div_ceil(2) + 1) as f32 + 6.0 };
@@ -658,6 +678,18 @@ mod tests {
         assert!(pages > rooms, "summary page plus one per room");
         let fewer = build(&plan, &ReportOptions { schedules: false, skip_rooms: vec![0], ..Default::default() }, "s", "t");
         assert!(String::from_utf8_lossy(&fewer).matches("/Type /Page ").count() < pages, "skipping a room drops its page");
+    }
+
+    #[test]
+    fn standing_height_is_given_only_where_some_floor_is_low() {
+        let plan = Plan::sample();
+        let notes = |show: Show| {
+            let bytes = build(&plan, &ReportOptions { show, ..Default::default() }, "sample", "today");
+            String::from_utf8_lossy(&bytes).matches("Full standing height").count()
+        };
+        let show = Show { units: plan.units, ..Show::default() };
+        assert_eq!(notes(show), 1, "the bedroom");
+        assert_eq!(notes(Show { low_ceilings: false, ..show }), 0);
     }
 
     #[test]

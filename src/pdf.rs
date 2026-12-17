@@ -120,6 +120,16 @@ impl Page {
         self.op("h f");
     }
 
+    /// Fill several pieces as one shape.
+    pub fn fill_pieces(&mut self, pieces: &[Vec<Pos2>], color: Color32) {
+        self.op(&format!("{} rg", rgb(color)));
+        for p in pieces.iter().filter(|p| p.len() > 2) {
+            self.path(p);
+            self.op("h");
+        }
+        self.op("f");
+    }
+
     pub fn stroke(&mut self, pts: &[Pos2], width: f32, color: Color32, closed: bool) {
         if pts.len() < 2 {
             return;
@@ -142,6 +152,7 @@ impl Page {
     }
 
     /// Text with its baseline at `y`.
+    #[allow(clippy::too_many_arguments)] // Every one of them says something different about the text.
     pub fn text(&mut self, x: f32, y: f32, size: f32, bold: bool, color: Color32, align: Align, text: &str) {
         let w = text_width(text, size, bold);
         let x = match align {
@@ -202,6 +213,10 @@ impl PageSink<'_> {
     fn tf(&self, p: Pos2) -> Pos2 {
         self.origin + p.to_vec2() * self.scale
     }
+    /// Text height on the page.
+    fn points(&self, size: f32, min_px: f32) -> f32 {
+        (size * self.scale).max(min_px * self.pt_per_px * 0.8).min(28.0)
+    }
     fn color(&self, c: Color32) -> Color32 {
         if !self.mono {
             return c;
@@ -222,19 +237,27 @@ impl Sink for PageSink<'_> {
         let c = if self.mono && color != Color32::WHITE { Color32::from_gray(150) } else { color };
         self.page.fill_poly(&p, c);
     }
+    fn shade(&mut self, pieces: &[Vec<Pos2>], color: Color32) {
+        let pieces: Vec<Vec<Pos2>> = pieces.iter().map(|p| p.iter().map(|q| self.tf(*q)).collect()).collect();
+        self.page.fill_pieces(&pieces, if self.mono { Color32::from_gray(225) } else { color });
+    }
+    fn text_size(&self, size: f32, min_px: f32, text: &str) -> egui::Vec2 {
+        let pt = self.points(size, min_px);
+        egui::vec2(text_width(text, pt, false), pt) / self.scale.max(1e-9)
+    }
     fn line(&mut self, pts: &[Pos2], width_px: f32, color: Color32, closed: bool) {
         let p: Vec<Pos2> = pts.iter().map(|p| self.tf(*p)).collect();
         let c = self.color(color);
         self.page.stroke(&p, width_px * self.pt_per_px, c, closed);
     }
     fn text(&mut self, pos: Pos2, size: f32, min_px: f32, color: Color32, text: &str) {
-        let pt = (size * self.scale).max(min_px * self.pt_per_px * 0.8).min(28.0);
+        let pt = self.points(size, min_px);
         let p = self.tf(pos);
         let c = self.color(color);
         self.page.text(p.x, p.y + pt * 0.35, pt, false, c, Align::Center, text);
     }
     fn side_text(&mut self, pos: Pos2, size: f32, min_px: f32, color: Color32, text: &str) {
-        let pt = (size * self.scale).max(min_px * self.pt_per_px * 0.8).min(28.0);
+        let pt = self.points(size, min_px);
         let p = self.tf(pos);
         let c = self.color(color);
         self.page.text_up(p.x + pt * 0.35, p.y, pt, c, text);

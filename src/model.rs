@@ -256,6 +256,9 @@ pub const CEILING: f32 = 96.0 * 25.4;
 pub const DOOR_HEAD: f32 = 80.0 * 25.4;
 pub const WINDOW_SILL: f32 = 36.0 * 25.4;
 pub const WINDOW_TALL: f32 = 48.0 * 25.4;
+/// A ceiling under this is low, unless the plan says otherwise (6' 6" on plans in feet or inches).
+pub const LOW_CEILING: f32 = 2000.0;
+const LOW_CEILING_IMPERIAL: f32 = 78.0 * 25.4;
 
 /// A usual height and height off the floor for a piece of furniture, judged by its name.
 pub fn typical_heights(name: &str) -> (f32, f32) {
@@ -291,7 +294,7 @@ impl Room {
 
     /// Inside length of a wall.
     pub fn wall_length(&self, side: usize) -> f32 {
-        let size = if side % 2 == 0 { self.size.x } else { self.size.y };
+        let size = if side.is_multiple_of(2) { self.size.x } else { self.size.y };
         (size - self.wall).max(0.0)
     }
 
@@ -654,6 +657,9 @@ pub struct Plan {
     /// Units the person works in (display only; values are always millimetres).
     #[serde(default)]
     pub units: crate::units::Units,
+    /// Ceilings under this height count as low; `None` for the usual one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low_ceiling: Option<f32>,
 }
 
 /// The on-disk document.
@@ -663,6 +669,8 @@ pub struct PlanFile {
     pub version: u32,
     #[serde(default)]
     pub units: crate::units::Units,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low_ceiling: Option<f32>,
     pub objects: Vec<Obj>,
 }
 
@@ -687,6 +695,11 @@ impl Plan {
         r
     }
 
+    /// The height under which a ceiling counts as low.
+    pub fn low_limit(&self) -> f32 {
+        self.low_ceiling.unwrap_or(if self.units.is_imperial() { LOW_CEILING_IMPERIAL } else { LOW_CEILING })
+    }
+
     pub fn bounds(&self) -> Option<Rect> {
         self.objects.iter().map(|o| o.bounds()).reduce(|a, b| a.union(b))
     }
@@ -696,7 +709,7 @@ impl Plan {
     }
 
     pub fn to_json(&self) -> Result<String, String> {
-        let f = PlanFile { format: FILE_FORMAT.into(), version: FILE_VERSION, units: self.units, objects: self.objects.clone() };
+        let f = PlanFile { format: FILE_FORMAT.into(), version: FILE_VERSION, units: self.units, low_ceiling: self.low_ceiling, objects: self.objects.clone() };
         serde_json::to_string_pretty(&f).map_err(|e| e.to_string())
     }
 
@@ -717,7 +730,8 @@ impl Plan {
         if f.objects.len() > MAX_OBJECTS {
             return Err("The plan has too many objects to open.".into());
         }
-        let mut p = Plan { objects: f.objects, units: f.units };
+        let mut p = Plan { objects: f.objects, units: f.units, low_ceiling: f.low_ceiling };
+        clean_height(&mut p.low_ceiling, 500.0, 5000.0);
         for o in &mut p.objects {
             o.sanitize();
         }
@@ -764,6 +778,7 @@ impl Plan {
         use Shape::{Ellipse, Rect as Square, Rounded};
         Plan {
             units: crate::units::Units::FtIn,
+            low_ceiling: None,
             objects: vec![
                 Obj::Room(room(0.0, 0.0, 276.0, 312.0, "Living / Dining", 108.0)),
                 Obj::Room(room(276.0, 0.0, 192.0, 120.0, "Bath", 96.0)),

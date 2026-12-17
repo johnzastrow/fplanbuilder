@@ -120,7 +120,7 @@ pub fn clearances(inner: Rect, boxes: &[Rect]) -> Vec<Gap> {
         let near = out.iter().any(|o| {
             let horizontal = (g.a.y - g.b.y).abs() < 1.0;
             let same_way = horizontal == ((o.a.y - o.b.y).abs() < 1.0);
-            let close = if horizontal { (o.a.y - g.a.y).abs() < 600.0 && (o.a.x - g.a.x).abs() < 600.0 } else { (o.a.x - g.a.x).abs() < 600.0 && (o.a.y - g.a.y).abs() < 600.0 };
+            let close = (o.a.x - g.a.x).abs() < 600.0 && (o.a.y - g.a.y).abs() < 600.0;
             same_way && close
         });
         if !near && out.len() < MAX_CLEARANCES {
@@ -340,7 +340,7 @@ pub fn draw_room(page: &mut Page, area: Rect, plan: &Plan, room: &Room, show: &S
         let half = room.wall * scale / 2.0;
         let outer = Rect::from_min_max(tf(room.pos), tf(room.pos + room.size)).expand(half);
         let mut chained = [false; 4];
-        for side in 0..4 {
+        for (side, chained) in chained.iter_mut().enumerate() {
             let horizontal = side % 2 == 0;
             let (start, end) = if horizontal { (inner.min.x, inner.max.x) } else { (inner.min.y, inner.max.y) };
             let mut stops = vec![start, end];
@@ -354,7 +354,7 @@ pub fn draw_room(page: &mut Page, area: Rect, plan: &Plan, room: &Room, show: &S
             if stops.len() == 2 {
                 continue;
             }
-            chained[side] = true;
+            *chained = true;
             stops.sort_by(f32::total_cmp);
             // Where the chain line runs, and where its extension lines start.
             let (line, ext) = match side {

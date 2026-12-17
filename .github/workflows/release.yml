@@ -1,6 +1,7 @@
 # Builds Floor Plan Builder for Linux, Windows and macOS, and publishes a GitHub release
 # when a version tag (v1.2.3) is pushed. Can also be run by hand from the Actions tab
 # (then it only builds and keeps the files as workflow artifacts).
+# Actions are pinned to exact commits; the comment after each one names its version.
 name: release
 
 on:
@@ -12,7 +13,19 @@ permissions:
   contents: read
 
 jobs:
+  # A tag that does not match the version in Cargo.toml stops everything before any building.
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag is the version in Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        run: bash tools/check_tag.sh "$GITHUB_REF_NAME"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -28,10 +41,12 @@ jobs:
             exe: fplanbuilder
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
       - name: Linux libraries for the window and file dialogs
         if: runner.os == 'Linux'
         run: |
@@ -45,14 +60,14 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist/fplanbuilder-${{ matrix.name }}
-          cp target/release/${{ matrix.exe }} README.md dist/fplanbuilder-${{ matrix.name }}/
+          cp target/release/${{ matrix.exe }} README.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.txt dist/fplanbuilder-${{ matrix.name }}/
           tar -C dist -czf fplanbuilder-${{ matrix.name }}.tar.gz fplanbuilder-${{ matrix.name }}
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist/fplanbuilder-${{ matrix.name }} | Out-Null
-          Copy-Item target/release/${{ matrix.exe }}, README.md dist/fplanbuilder-${{ matrix.name }}/
+          Copy-Item target/release/${{ matrix.exe }}, README.md, LICENSE-MIT, LICENSE-APACHE, THIRD-PARTY-NOTICES.txt dist/fplanbuilder-${{ matrix.name }}/
           Compress-Archive -Path dist/fplanbuilder-${{ matrix.name }} -DestinationPath fplanbuilder-${{ matrix.name }}.zip
       - name: Setup program (Windows)
         if: runner.os == 'Windows'
@@ -68,7 +83,7 @@ jobs:
           $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           & (Join-Path $dir ISCC.exe) "/DAppVersion=$version" installer/fplanbuilder.iss
           if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fplanbuilder-${{ matrix.name }}
           path: fplanbuilder-${{ matrix.name }}*
@@ -81,13 +96,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: dist/*
           generate_release_notes: true
